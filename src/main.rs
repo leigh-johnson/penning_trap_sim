@@ -8,7 +8,7 @@ fn main() -> eframe::Result {
     eframe::run_native(
         "2D Penning Trap Simulation",
         eframe::NativeOptions {
-            viewport: eframe::egui::ViewportBuilder::default().with_inner_size([1160.0, 640.0]),
+            viewport: eframe::egui::ViewportBuilder::default().with_inner_size([1160.0, 820.0]),
             ..Default::default()
         },
         Box::new(|_cc| Ok(Box::new(App::default()))),

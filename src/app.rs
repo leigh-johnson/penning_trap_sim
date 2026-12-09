@@ -1,11 +1,12 @@
-//! The application: the running simulation, its controls, and views of it in
-//! the lab frame and the rotating frame.
+//! The application: the running simulation, its controls, views of it in the
+//! lab frame and the rotating frame, and plots of its conserved quantities.
 
 use std::collections::VecDeque;
 use std::f64::consts::TAU;
 use std::ops::RangeInclusive;
 
 use eframe::egui;
+use egui_plot::{Line, Plot};
 
 use crate::physics::{ModeAmplitude, ModeVectors, Params, State, in_rotated_frame};
 
@@ -17,10 +18,10 @@ const TIME_SCALE: f64 = 6.0;
 /// Keeps the particle from jumping after the window has been hidden.
 const MAX_FRAME_SECONDS: f64 = 0.1;
 
-/// A trail point is recorded once every this many timesteps.
-const STEPS_PER_TRAIL_POINT: u64 = 2;
-/// Number of points kept in the trail.
-const TRAIL_CAPACITY: usize = 4000;
+/// A sample is recorded once every this many timesteps.
+const STEPS_PER_SAMPLE: u64 = 2;
+/// Number of samples kept, for the trails and the plots.
+const HISTORY_CAPACITY: usize = 4000;
 /// Number of trail points drawn with one opacity.
 const TRAIL_CHUNK: usize = 64;
 
@@ -41,13 +42,29 @@ const VIEW_MARGIN: f32 = 4.0;
 const TRAIL_COLOR: egui::Color32 = egui::Color32::from_rgb(80, 160, 255);
 const CYCLOTRON_COLOR: egui::Color32 = egui::Color32::from_rgb(110, 210, 120);
 const MAGNETRON_COLOR: egui::Color32 = egui::Color32::from_rgb(235, 110, 200);
+const CANONICAL_COLOR: egui::Color32 = egui::Color32::from_rgb(240, 200, 80);
+const MECHANICAL_COLOR: egui::Color32 = egui::Color32::from_rgb(120, 200, 230);
+const ENERGY_COLOR: egui::Color32 = egui::Color32::from_rgb(240, 130, 90);
+
+/// Height of the strip of plots under the views, in points.
+const PLOT_PANEL_HEIGHT: f32 = 200.0;
 const PARTICLE_RADIUS: f32 = 5.0;
 
-/// One recorded position of the particle, in both frames.
+/// The particle at one recorded moment.
 #[derive(Clone, Copy, Debug, PartialEq)]
-struct TrailPoint {
+struct Sample {
+    /// Simulated time since the last reset.
+    time: f64,
+    /// Position in the lab frame.
     lab: (f64, f64),
+    /// Position in the rotating frame.
     rotating: (f64, f64),
+    /// Energy per unit mass.
+    energy: f64,
+    /// Canonical angular momentum per unit mass, `p_phi / m`.
+    canonical_angular_momentum: f64,
+    /// Mechanical angular momentum per unit mass, `r^2 dphi/dt`.
+    mechanical_angular_momentum: f64,
 }
 
 pub struct App {
@@ -69,8 +86,8 @@ pub struct App {
     running: bool,
     /// Set once the particle has passed [`ESCAPE_RADIUS`]. Cleared by a reset.
     escaped: bool,
-    /// Recent positions, oldest first.
-    trail: VecDeque<TrailPoint>,
+    /// Recent samples, oldest first.
+    history: VecDeque<Sample>,
 }
 
 impl Default for App {
@@ -93,7 +110,7 @@ impl Default for App {
             pending_time: 0.0,
             running: true,
             escaped: false,
-            trail: VecDeque::with_capacity(TRAIL_CAPACITY),
+            history: VecDeque::with_capacity(HISTORY_CAPACITY),
         };
         app.reset();
         app
@@ -123,6 +140,18 @@ fn initial_state(params: &Params, cyclotron_radius: f64, magnetron_radius: f64) 
         })
 }
 
+/// A plot against simulated time that always shows the whole history. Zero is
+/// kept in view so that a constant quantity draws as a flat line.
+fn time_plot(id: &str) -> Plot<'_> {
+    Plot::new(id)
+        .x_axis_label("time")
+        .include_y(0.0)
+        .allow_drag(false)
+        .allow_zoom(false)
+        .allow_scroll(false)
+        .allow_boxed_zoom(false)
+}
+
 /// Draws a vertical mark on a horizontal slider at `fraction` of the way along
 /// its rail. `slider` is the response from adding the slider.
 fn mark_slider(ui: &egui::Ui, slider: &egui::Response, fraction: f32, color: egui::Color32) {
@@ -137,7 +166,7 @@ fn mark_slider(ui: &egui::Ui, slider: &egui::Response, fraction: f32, color: egu
 }
 
 impl App {
-    /// Returns the particle to its initial state and clears the trail.
+    /// Returns the particle to its initial state and clears the history.
     fn reset(&mut self) {
         self.state = initial_state(&self.params, self.cyclotron_radius, self.magnetron_radius);
         self.escaped = false;
@@ -145,8 +174,8 @@ impl App {
         self.frame_angle = 0.0;
         self.steps = 0;
         self.pending_time = 0.0;
-        self.trail.clear();
-        self.trail.push_back(self.current_point());
+        self.history.clear();
+        self.history.push_back(self.current_sample());
     }
 
     /// The particle's present cyclotron and magnetron vectors as seen in the
@@ -159,12 +188,24 @@ impl App {
         })
     }
 
-    /// The particle's present position in both frames.
-    fn current_point(&self) -> TrailPoint {
-        TrailPoint {
+    /// The particle as it is now.
+    fn current_sample(&self) -> Sample {
+        Sample {
+            time: self.time,
             lab: (self.state.x, self.state.y),
             rotating: self.state.position_in_rotated_frame(self.frame_angle),
+            energy: self.params.energy(&self.state),
+            canonical_angular_momentum: self.params.canonical_angular_momentum(&self.state),
+            mechanical_angular_momentum: self.state.mechanical_angular_momentum(),
         }
+    }
+
+    /// The recorded history of one quantity as `[time, value]` pairs.
+    fn series(&self, value: impl Fn(&Sample) -> f64) -> Vec<[f64; 2]> {
+        self.history
+            .iter()
+            .map(|sample| [sample.time, value(sample)])
+            .collect()
     }
 
     /// Advances the simulation by `duration` of simulated time, in whole
@@ -183,11 +224,11 @@ impl App {
             self.steps += 1;
             self.time = self.steps as f64 * DT;
 
-            if self.steps.is_multiple_of(STEPS_PER_TRAIL_POINT) {
-                if self.trail.len() == TRAIL_CAPACITY {
-                    self.trail.pop_front();
+            if self.steps.is_multiple_of(STEPS_PER_SAMPLE) {
+                if self.history.len() == HISTORY_CAPACITY {
+                    self.history.pop_front();
                 }
-                self.trail.push_back(self.current_point());
+                self.history.push_back(self.current_sample());
             }
 
             if self.state.radius() > ESCAPE_RADIUS {
@@ -281,6 +322,43 @@ impl App {
         }
     }
 
+    /// Plots angular momentum and energy against time, side by side.
+    fn plots(&self, ui: &mut egui::Ui) {
+        ui.columns(2, |columns| {
+            columns[0].horizontal(|ui| {
+                ui.label("Angular momentum per unit mass:");
+                ui.colored_label(CANONICAL_COLOR, "canonical, p\u{03c6}/m");
+                ui.colored_label(MECHANICAL_COLOR, "mechanical, r\u{00b2} d\u{03c6}/dt");
+            });
+            time_plot("angular_momentum").show(&mut columns[0], |plot| {
+                plot.line(
+                    Line::new(
+                        "canonical, p\u{03c6}/m",
+                        self.series(|sample| sample.canonical_angular_momentum),
+                    )
+                    .color(CANONICAL_COLOR),
+                );
+                plot.line(
+                    Line::new(
+                        "mechanical, r\u{00b2} d\u{03c6}/dt",
+                        self.series(|sample| sample.mechanical_angular_momentum),
+                    )
+                    .color(MECHANICAL_COLOR),
+                );
+            });
+
+            columns[1].horizontal(|ui| {
+                ui.label("Energy per unit mass:");
+                ui.colored_label(ENERGY_COLOR, "E/m");
+            });
+            time_plot("energy").show(&mut columns[1], |plot| {
+                plot.line(
+                    Line::new("E/m", self.series(|sample| sample.energy)).color(ENERGY_COLOR),
+                );
+            });
+        });
+    }
+
     /// Draws the lab-frame and rotating-frame views, side by side when the
     /// space is wider than it is tall and stacked otherwise.
     fn views(&self, ui: &mut egui::Ui) {
@@ -325,7 +403,7 @@ impl App {
         rect: egui::Rect,
         title: &str,
         subtitle: &str,
-        position: impl Fn(&TrailPoint) -> (f64, f64),
+        position: impl Fn(&Sample) -> (f64, f64),
         mode_vectors: Option<ModeVectors>,
     ) {
         let painter = painter.with_clip_rect(rect);
@@ -344,7 +422,7 @@ impl App {
         // The trail fades from transparent at its oldest point to opaque at
         // the particle. Drawing it in chunks keeps the number of shapes small.
         let points: Vec<egui::Pos2> = self
-            .trail
+            .history
             .iter()
             .map(|point| to_screen(position(point)))
             .collect();
@@ -377,7 +455,7 @@ impl App {
         }
 
         painter.circle_filled(
-            to_screen(position(&self.current_point())),
+            to_screen(position(&self.current_sample())),
             PARTICLE_RADIUS,
             ui.visuals().strong_text_color(),
         );
@@ -413,6 +491,10 @@ impl eframe::App for App {
             .resizable(false)
             .default_size(260.0)
             .show(ui, |ui| self.parameter_panel(ui));
+        egui::Panel::bottom("plots")
+            .resizable(false)
+            .exact_size(PLOT_PANEL_HEIGHT)
+            .show(ui, |ui| self.plots(ui));
         egui::CentralPanel::default().show(ui, |ui| self.views(ui));
     }
 }
@@ -434,13 +516,13 @@ mod tests {
     #[test]
     fn trail_starts_at_the_particle_and_never_exceeds_its_capacity() {
         let mut app = App::default();
-        assert_eq!(app.trail.len(), 1);
-        assert_eq!(app.trail[0].lab, (app.state.x, app.state.y));
+        assert_eq!(app.history.len(), 1);
+        assert_eq!(app.history[0].lab, (app.state.x, app.state.y));
 
-        let steps_to_overfill = (TRAIL_CAPACITY as u64 + 10) * STEPS_PER_TRAIL_POINT;
+        let steps_to_overfill = (HISTORY_CAPACITY as u64 + 10) * STEPS_PER_SAMPLE;
         app.advance(steps_to_overfill as f64 * DT + 0.5 * DT);
-        assert_eq!(app.trail.len(), TRAIL_CAPACITY);
-        assert_eq!(app.trail.back().unwrap().lab, (app.state.x, app.state.y));
+        assert_eq!(app.history.len(), HISTORY_CAPACITY);
+        assert_eq!(app.history.back().unwrap().lab, (app.state.x, app.state.y));
     }
 
     #[test]
@@ -452,7 +534,7 @@ mod tests {
         app.reset();
         assert_eq!(app.state, start);
         assert_eq!(app.time, 0.0);
-        assert_eq!(app.trail.len(), 1);
+        assert_eq!(app.history.len(), 1);
     }
 
     #[test]
@@ -497,7 +579,7 @@ mod tests {
         app.advance(5.0);
         app.reset();
         assert_eq!(app.frame_angle, 0.0);
-        assert_eq!(app.trail[0].rotating, app.trail[0].lab);
+        assert_eq!(app.history[0].rotating, app.history[0].lab);
     }
 
     #[test]
@@ -513,7 +595,7 @@ mod tests {
         app.advance(period);
 
         let radii: Vec<f64> = app
-            .trail
+            .history
             .iter()
             .map(|point| point.rotating.0.hypot(point.rotating.1))
             .collect();
@@ -523,7 +605,7 @@ mod tests {
         assert!((max - outer).abs() < 1e-3, "outer radius was {max}");
 
         // After one period of omega' the ellipse has closed.
-        let (start, end) = (app.trail[0].rotating, app.current_point().rotating);
+        let (start, end) = (app.history[0].rotating, app.current_sample().rotating);
         assert!((end.0 - start.0).hypot(end.1 - start.1) < 1e-2);
     }
 
@@ -536,9 +618,36 @@ mod tests {
         assert!((length(vectors.cyclotron) - app.cyclotron_radius).abs() < 1e-8);
         assert!((length(vectors.magnetron) - app.magnetron_radius).abs() < 1e-8);
 
-        let particle = app.current_point().rotating;
+        let particle = app.current_sample().rotating;
         assert!((vectors.magnetron.0 + vectors.cyclotron.0 - particle.0).abs() < 1e-12);
         assert!((vectors.magnetron.1 + vectors.cyclotron.1 - particle.1).abs() < 1e-12);
+    }
+
+    #[test]
+    fn history_shows_conserved_and_varying_quantities() {
+        let mut app = App::default();
+        app.advance(60.0);
+        let spread = |series: Vec<[f64; 2]>| {
+            let values = series.iter().map(|point| point[1]);
+            let min = values.clone().fold(f64::INFINITY, f64::min);
+            let max = values.fold(f64::NEG_INFINITY, f64::max);
+            max - min
+        };
+        assert!(spread(app.series(|sample| sample.energy)) < 1e-8);
+        assert!(spread(app.series(|sample| sample.canonical_angular_momentum)) < 1e-8);
+        assert!(spread(app.series(|sample| sample.mechanical_angular_momentum)) > 0.1);
+    }
+
+    #[test]
+    fn series_pairs_each_value_with_its_sample_time() {
+        let mut app = App::default();
+        app.advance(1.0);
+        let series = app.series(|sample| sample.energy);
+        assert_eq!(series.len(), app.history.len());
+        assert_eq!(series[0], [0.0, app.history[0].energy]);
+        let last = app.history.back().unwrap();
+        assert_eq!(*series.last().unwrap(), [last.time, last.energy]);
+        assert!(series.windows(2).all(|pair| pair[0][0] < pair[1][0]));
     }
 
     #[test]

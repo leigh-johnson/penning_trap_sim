@@ -6,6 +6,7 @@ description = "Interactive simulation of a charged particle in a Penning trap"
 authors = ["Leigh Zaman <leighzaman@berkeley.edu>"]
 [dependencies]
 eframe = "0.38"
+egui_plot = "0.39"
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 wasm-bindgen-futures = "0.4"
