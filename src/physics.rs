@@ -34,7 +34,8 @@
 //!
 //! The first term is the fast cyclotron mode and the second is the slow
 //! magnetron (drift) mode. [`Params::state_from_modes`] evaluates this at
-//! `t = 0` to give initial conditions.
+//! `t = 0` to give initial conditions, and [`Params::mode_vectors`] splits a
+//! state back into the two terms.
 //!
 //! # Rotating frame
 //!
@@ -111,6 +112,25 @@ pub struct ModeAmplitude {
     pub phase: f64,
 }
 
+/// A state's position split into its two normal-mode parts, as lab-frame
+/// vectors `(x, y)`. Their sum is the particle's position.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ModeVectors {
+    /// From the centre of the cyclotron circle to the particle. Its length is
+    /// the cyclotron radius.
+    pub cyclotron: (f64, f64),
+    /// From the trap axis to the centre of the cyclotron circle. Its length is
+    /// the magnetron radius.
+    pub magnetron: (f64, f64),
+}
+
+/// The vector `(x, y)` as seen from axes turned counterclockwise by `angle`
+/// radians.
+pub fn in_rotated_frame((x, y): (f64, f64), angle: f64) -> (f64, f64) {
+    let (sin, cos) = angle.sin_cos();
+    (x * cos + y * sin, -x * sin + y * cos)
+}
+
 impl Params {
     /// `omega'^2 = omega_0^2 + omega_c^2 / 4`.
     ///
@@ -185,6 +205,26 @@ impl Params {
         Some(state)
     }
 
+    /// Splits `state` into its cyclotron and magnetron parts, or returns
+    /// `None` if the motion is unbounded.
+    ///
+    /// With `u = x + i y`, the cyclotron part is
+    /// `(i du/dt + lambda_m u) / (2 omega')` and the magnetron part is the
+    /// rest of `u`. This uses the mode frequencies without drag.
+    pub fn mode_vectors(&self, state: &State) -> Option<ModeVectors> {
+        let omega_prime = self.omega_prime()?;
+        let lambda_m = self.mode_frequencies()?.magnetron;
+        let cyclotron = (
+            (-state.vy + lambda_m * state.x) / (2.0 * omega_prime),
+            (state.vx + lambda_m * state.y) / (2.0 * omega_prime),
+        );
+        let magnetron = (state.x - cyclotron.0, state.y - cyclotron.1);
+        Some(ModeVectors {
+            cyclotron,
+            magnetron,
+        })
+    }
+
     /// Acceleration `(a_x, a_y)` of a particle in the given state, from the
     /// magnetic, trap and drag forces.
     pub fn acceleration(&self, state: &State) -> (f64, f64) {
@@ -246,8 +286,7 @@ impl State {
     /// Position `(x', y')` in a frame whose axes are turned counterclockwise
     /// by `angle` radians from the lab axes.
     pub fn position_in_rotated_frame(&self, angle: f64) -> (f64, f64) {
-        let (sin, cos) = angle.sin_cos();
-        (self.x * cos + self.y * sin, -self.x * sin + self.y * cos)
+        in_rotated_frame((self.x, self.y), angle)
     }
 
     /// `v^2 = v_x^2 + v_y^2`.
@@ -966,5 +1005,70 @@ mod tests {
                 assert_close(y, 1.3 * (rate * duration).sin(), 1e-9);
             }
         }
+    }
+
+    #[test]
+    fn mode_vectors_recover_the_amplitudes_a_state_was_built_from() {
+        for omega0_sq in [-0.2, 0.3] {
+            let params = Params {
+                omega_c: 1.0,
+                omega0_sq,
+                gamma: 0.0,
+            };
+            let cyclotron = ModeAmplitude {
+                radius: 0.4,
+                phase: 1.1,
+            };
+            let magnetron = ModeAmplitude {
+                radius: 1.5,
+                phase: -0.7,
+            };
+            let state = params.state_from_modes(cyclotron, magnetron).unwrap();
+            let vectors = params.mode_vectors(&state).unwrap();
+            for (vector, mode) in [
+                (vectors.cyclotron, cyclotron),
+                (vectors.magnetron, magnetron),
+            ] {
+                assert_close(vector.0, mode.radius * mode.phase.cos(), 1e-12);
+                assert_close(vector.1, mode.radius * mode.phase.sin(), 1e-12);
+            }
+            assert_close(vectors.cyclotron.0 + vectors.magnetron.0, state.x, 1e-12);
+            assert_close(vectors.cyclotron.1 + vectors.magnetron.1, state.y, 1e-12);
+        }
+    }
+
+    #[test]
+    fn mode_radii_stay_constant_along_a_trajectory() {
+        let params = Params {
+            omega_c: 1.0,
+            omega0_sq: -0.2,
+            gamma: 0.0,
+        };
+        let start = params
+            .state_from_modes(
+                ModeAmplitude {
+                    radius: 0.4,
+                    phase: 1.1,
+                },
+                ModeAmplitude {
+                    radius: 1.5,
+                    phase: -0.7,
+                },
+            )
+            .unwrap();
+        let end = evolve(&params, start, 30.0, 3000);
+        let vectors = params.mode_vectors(&end).unwrap();
+        assert_close(vectors.cyclotron.0.hypot(vectors.cyclotron.1), 0.4, 1e-8);
+        assert_close(vectors.magnetron.0.hypot(vectors.magnetron.1), 1.5, 1e-8);
+    }
+
+    #[test]
+    fn no_mode_vectors_exist_when_the_trap_is_unbound() {
+        let params = Params {
+            omega_c: 1.0,
+            omega0_sq: -1.0,
+            gamma: 0.0,
+        };
+        assert_eq!(params.mode_vectors(&on_circle(1.0, 1.0)), None);
     }
 }

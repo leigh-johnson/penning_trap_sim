@@ -7,7 +7,7 @@ use std::ops::RangeInclusive;
 
 use eframe::egui;
 
-use crate::physics::{ModeAmplitude, Params, State};
+use crate::physics::{ModeAmplitude, ModeVectors, Params, State, in_rotated_frame};
 
 /// Simulation timestep, in units of `1 / omega_c`.
 const DT: f64 = 0.01;
@@ -39,6 +39,8 @@ const MAGNETRON_RADIUS_RANGE: RangeInclusive<f64> = 0.0..=1.2;
 const VIEW_MARGIN: f32 = 4.0;
 
 const TRAIL_COLOR: egui::Color32 = egui::Color32::from_rgb(80, 160, 255);
+const CYCLOTRON_COLOR: egui::Color32 = egui::Color32::from_rgb(110, 210, 120);
+const MAGNETRON_COLOR: egui::Color32 = egui::Color32::from_rgb(235, 110, 200);
 const PARTICLE_RADIUS: f32 = 5.0;
 
 /// One recorded position of the particle, in both frames.
@@ -147,6 +149,16 @@ impl App {
         self.trail.push_back(self.current_point());
     }
 
+    /// The particle's present cyclotron and magnetron vectors as seen in the
+    /// rotating frame, or `None` if the trap is unbound.
+    fn mode_vectors_in_rotating_frame(&self) -> Option<ModeVectors> {
+        let lab = self.params.mode_vectors(&self.state)?;
+        Some(ModeVectors {
+            cyclotron: in_rotated_frame(lab.cyclotron, self.frame_angle),
+            magnetron: in_rotated_frame(lab.magnetron, self.frame_angle),
+        })
+    }
+
     /// The particle's present position in both frames.
     fn current_point(&self) -> TrailPoint {
         TrailPoint {
@@ -230,7 +242,7 @@ impl App {
         }
 
         ui.add_space(4.0);
-        ui.label("Trap strength k \n \u{03c9}_0 = sqrt(k/m)");
+        ui.label("Trap strength k \n \u{03c9}_0^2 = k/m");
         ui.add(egui::Slider::new(&mut self.params.omega0_sq, OMEGA0_SQ_RANGE).fixed_decimals(2));
 
         ui.add_space(4.0);
@@ -252,12 +264,12 @@ impl App {
         ui.label("Changes restart the simulation.");
         ui.add_space(4.0);
 
-        ui.label("Cyclotron radius");
+        ui.colored_label(CYCLOTRON_COLOR, "Cyclotron radius");
         let cyclotron_slider = ui.add(
             egui::Slider::new(&mut self.cyclotron_radius, CYCLOTRON_RADIUS_RANGE).fixed_decimals(2),
         );
         ui.add_space(4.0);
-        ui.label("Magnetron radius");
+        ui.colored_label(MAGNETRON_COLOR, "Magnetron radius");
         let magnetron_slider = ui.add(
             egui::Slider::new(&mut self.magnetron_radius, MAGNETRON_RADIUS_RANGE).fixed_decimals(2),
         );
@@ -287,6 +299,7 @@ impl App {
             "Lab frame",
             "Fast cyclotron circles on a slow magnetron drift",
             |point| point.lab,
+            None,
         );
         self.trajectory_view(
             ui,
@@ -295,11 +308,16 @@ impl App {
             "Rotating frame",
             "Turning at -\u{03c9}c/2: no magnetic force, an oscillator at \u{03c9}'",
             |point| point.rotating,
+            self.mode_vectors_in_rotating_frame(),
         );
     }
 
     /// Draws the trap axis, the trail and the particle inside `rect`, taking
     /// each position from `position`.
+    ///
+    /// If `mode_vectors` is given, also draws the magnetron radius from the
+    /// trap axis and the cyclotron radius from its tip to the particle.
+    #[expect(clippy::too_many_arguments)]
     fn trajectory_view(
         &self,
         ui: &egui::Ui,
@@ -308,6 +326,7 @@ impl App {
         title: &str,
         subtitle: &str,
         position: impl Fn(&TrailPoint) -> (f64, f64),
+        mode_vectors: Option<ModeVectors>,
     ) {
         let painter = painter.with_clip_rect(rect);
         let center = rect.center();
@@ -337,6 +356,24 @@ impl App {
                 points[start..=end].to_vec(),
                 egui::Stroke::new(1.5, TRAIL_COLOR.gamma_multiply(opacity)),
             );
+        }
+
+        if let Some(vectors) = mode_vectors {
+            let axis = to_screen((0.0, 0.0));
+            let guiding_center = to_screen(vectors.magnetron);
+            let particle = to_screen((
+                vectors.magnetron.0 + vectors.cyclotron.0,
+                vectors.magnetron.1 + vectors.cyclotron.1,
+            ));
+            painter.line_segment(
+                [axis, guiding_center],
+                egui::Stroke::new(2.0, MAGNETRON_COLOR),
+            );
+            painter.line_segment(
+                [guiding_center, particle],
+                egui::Stroke::new(2.0, CYCLOTRON_COLOR),
+            );
+            painter.circle_filled(guiding_center, 3.0, MAGNETRON_COLOR);
         }
 
         painter.circle_filled(
@@ -488,6 +525,20 @@ mod tests {
         // After one period of omega' the ellipse has closed.
         let (start, end) = (app.trail[0].rotating, app.current_point().rotating);
         assert!((end.0 - start.0).hypot(end.1 - start.1) < 1e-2);
+    }
+
+    #[test]
+    fn rotating_frame_mode_vectors_have_the_slider_radii_and_reach_the_particle() {
+        let mut app = App::default();
+        app.advance(17.0);
+        let vectors = app.mode_vectors_in_rotating_frame().unwrap();
+        let length = |(x, y): (f64, f64)| x.hypot(y);
+        assert!((length(vectors.cyclotron) - app.cyclotron_radius).abs() < 1e-8);
+        assert!((length(vectors.magnetron) - app.magnetron_radius).abs() < 1e-8);
+
+        let particle = app.current_point().rotating;
+        assert!((vectors.magnetron.0 + vectors.cyclotron.0 - particle.0).abs() < 1e-12);
+        assert!((vectors.magnetron.1 + vectors.cyclotron.1 - particle.1).abs() < 1e-12);
     }
 
     #[test]
