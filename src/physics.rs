@@ -23,6 +23,20 @@
 //! a_y = -omega_c v_x - omega_0^2 y - gamma v_y
 //! ```
 //!
+//! # Observables
+//!
+//! The model has no mass of its own, so energy and angular momentum are given
+//! per unit mass:
+//!
+//! ```text
+//! E / m      = (v_x^2 + v_y^2) / 2 + omega_0^2 r^2 / 2
+//! l          = x v_y - y v_x                 (mechanical, equal to r^2 dphi/dt)
+//! p_phi / m  = l + omega_c r^2 / 2           (canonical)
+//! ```
+//!
+//! Without drag, `E` and `p_phi` are conserved and `l` is not: the magnetic
+//! force exerts a torque whenever `r` changes.
+//!
 //! # Integration
 //!
 //! [`Params::step`] advances a [`State`] by one fixed timestep with the
@@ -129,9 +143,48 @@ impl Params {
         }
         state.advanced(&slope, dt)
     }
+
+    /// Energy per unit mass, `E / m = v^2 / 2 + omega_0^2 r^2 / 2`.
+    ///
+    /// The magnetic field does no work, so it does not appear. Conserved
+    /// without drag.
+    pub fn energy(&self, state: &State) -> f64 {
+        0.5 * state.speed_sq() + 0.5 * self.omega0_sq * state.radius_sq()
+    }
+
+    /// Canonical angular momentum per unit mass,
+    /// `p_phi / m = x v_y - y v_x + omega_c r^2 / 2`.
+    ///
+    /// Conserved without drag.
+    pub fn canonical_angular_momentum(&self, state: &State) -> f64 {
+        state.mechanical_angular_momentum() + 0.5 * self.omega_c * state.radius_sq()
+    }
 }
 
 impl State {
+    /// `r^2 = x^2 + y^2`.
+    pub fn radius_sq(&self) -> f64 {
+        self.x * self.x + self.y * self.y
+    }
+
+    /// Distance `r` from the trap axis.
+    pub fn radius(&self) -> f64 {
+        self.x.hypot(self.y)
+    }
+
+    /// `v^2 = v_x^2 + v_y^2`.
+    pub fn speed_sq(&self) -> f64 {
+        self.vx * self.vx + self.vy * self.vy
+    }
+
+    /// Mechanical angular momentum per unit mass,
+    /// `l = x v_y - y v_x = r^2 dphi/dt`.
+    ///
+    /// Not conserved in a magnetic field, even without drag.
+    pub fn mechanical_angular_momentum(&self) -> f64 {
+        self.x * self.vy - self.y * self.vx
+    }
+
     /// The state moved a time `dt` along the constant derivative
     /// `[v_x, v_y, a_x, a_y]`.
     fn advanced(&self, derivative: &[f64; 4], dt: f64) -> State {
@@ -341,10 +394,6 @@ mod tests {
         (0..steps).fold(state, |state, _| params.step(&state, dt))
     }
 
-    fn radius(state: &State) -> f64 {
-        state.x.hypot(state.y)
-    }
-
     #[test]
     fn a_mode_circle_closes_after_one_period() {
         for omega0_sq in [-0.2, 0.3] {
@@ -403,7 +452,7 @@ mod tests {
                 100.0 * TAU / lambda.abs(),
                 20_000,
             );
-            assert_close(radius(&end), 1.0, 1e-6);
+            assert_close(end.radius(), 1.0, 1e-6);
         }
     }
 
@@ -439,7 +488,7 @@ mod tests {
             vy: 0.0,
         };
         let end = evolve(&params, start, 10.0, 1000);
-        assert!(radius(&end) > 100.0);
+        assert!(end.radius() > 100.0);
     }
 
     #[test]
@@ -476,7 +525,144 @@ mod tests {
         let modes = params.mode_frequencies().unwrap();
         let cyclotron = evolve(&params, on_circle(1.0, modes.cyclotron), 50.0, 5000);
         let magnetron = evolve(&params, on_circle(1.0, modes.magnetron), 50.0, 5000);
-        assert!(radius(&cyclotron) < 0.9);
-        assert!(radius(&magnetron) > 1.1);
+        assert!(cyclotron.radius() < 0.9);
+        assert!(magnetron.radius() > 1.1);
+    }
+
+    /// A state with both modes excited, so `r` varies along the trajectory.
+    fn two_mode_state() -> State {
+        State {
+            x: 1.0,
+            y: 0.0,
+            vx: 0.3,
+            vy: 0.2,
+        }
+    }
+
+    /// Smallest and largest value of `observable` along a trajectory.
+    fn range_along_trajectory(
+        params: &Params,
+        mut state: State,
+        steps: usize,
+        dt: f64,
+        observable: impl Fn(&State) -> f64,
+    ) -> (f64, f64) {
+        let mut min = observable(&state);
+        let mut max = min;
+        for _ in 0..steps {
+            state = params.step(&state, dt);
+            min = min.min(observable(&state));
+            max = max.max(observable(&state));
+        }
+        (min, max)
+    }
+
+    #[test]
+    fn observables_match_hand_computed_values() {
+        let params = Params {
+            omega_c: 2.0,
+            omega0_sq: -0.5,
+            gamma: 0.0,
+        };
+        let state = State {
+            x: 3.0,
+            y: 4.0,
+            vx: 1.0,
+            vy: 2.0,
+        };
+        assert_close(state.radius(), 5.0, 1e-12);
+        assert_close(state.radius_sq(), 25.0, 1e-12);
+        assert_close(state.speed_sq(), 5.0, 1e-12);
+        // l = 3 * 2 - 4 * 1
+        assert_close(state.mechanical_angular_momentum(), 2.0, 1e-12);
+        // p_phi / m = 2 + (2 / 2) * 25
+        assert_close(params.canonical_angular_momentum(&state), 27.0, 1e-12);
+        // E / m = 5 / 2 - 0.5 * 25 / 2
+        assert_close(params.energy(&state), -3.75, 1e-12);
+    }
+
+    #[test]
+    fn energy_and_canonical_angular_momentum_are_conserved_without_drag() {
+        for omega0_sq in [-0.2, 0.3] {
+            let params = Params {
+                omega_c: 1.0,
+                omega0_sq,
+                gamma: 0.0,
+            };
+            let (e_min, e_max) =
+                range_along_trajectory(&params, two_mode_state(), 20_000, 0.01, |s| {
+                    params.energy(s)
+                });
+            let (p_min, p_max) =
+                range_along_trajectory(&params, two_mode_state(), 20_000, 0.01, |s| {
+                    params.canonical_angular_momentum(s)
+                });
+            assert!(e_max - e_min < 1e-9, "energy varied by {}", e_max - e_min);
+            assert!(p_max - p_min < 1e-9, "p_phi varied by {}", p_max - p_min);
+        }
+    }
+
+    #[test]
+    fn mechanical_angular_momentum_is_not_conserved() {
+        let params = Params {
+            omega_c: 1.0,
+            omega0_sq: -0.2,
+            gamma: 0.0,
+        };
+        let (l_min, l_max) = range_along_trajectory(&params, two_mode_state(), 20_000, 0.01, |s| {
+            s.mechanical_angular_momentum()
+        });
+        assert!(l_max - l_min > 0.1, "l varied by only {}", l_max - l_min);
+    }
+
+    #[test]
+    fn mode_circles_have_the_expected_angular_momentum_and_energy() {
+        // For a circle of radius r: p_phi / m = +omega' r^2 for the magnetron
+        // mode and -omega' r^2 for the cyclotron mode, and E = lambda p_phi.
+        let r = 1.3;
+        for omega0_sq in [-0.2, 0.3] {
+            let params = Params {
+                omega_c: 1.0,
+                omega0_sq,
+                gamma: 0.0,
+            };
+            let omega_prime = params.omega_prime().unwrap();
+            let modes = params.mode_frequencies().unwrap();
+            for (lambda, sign) in [(modes.magnetron, 1.0), (modes.cyclotron, -1.0)] {
+                let state = on_circle(r, lambda);
+                let p_phi = params.canonical_angular_momentum(&state);
+                assert_close(p_phi, sign * omega_prime * r * r, 1e-12);
+                assert_close(params.energy(&state), lambda * p_phi, 1e-12);
+            }
+        }
+    }
+
+    #[test]
+    fn magnetron_energy_is_negative_on_a_hill_and_positive_in_a_bowl() {
+        let energy_of_magnetron_circle = |omega0_sq| {
+            let params = Params {
+                omega_c: 1.0,
+                omega0_sq,
+                gamma: 0.0,
+            };
+            let lambda = params.mode_frequencies().unwrap().magnetron;
+            params.energy(&on_circle(1.0, lambda))
+        };
+        assert!(energy_of_magnetron_circle(-0.2) < 0.0);
+        assert!(energy_of_magnetron_circle(0.3) > 0.0);
+    }
+
+    #[test]
+    fn drag_removes_energy_at_the_rate_gamma_v_squared() {
+        // dE/dt = F_drag . v = -gamma m v^2, checked over one small step.
+        let params = Params {
+            omega_c: 1.0,
+            omega0_sq: -0.2,
+            gamma: 0.05,
+        };
+        let state = two_mode_state();
+        let dt = 1e-4;
+        let rate = (params.energy(&params.step(&state, dt)) - params.energy(&state)) / dt;
+        assert_close(rate, -params.gamma * state.speed_sq(), 1e-5);
     }
 }
