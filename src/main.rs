@@ -1,6 +1,7 @@
-use eframe::egui;
-
+mod app;
 mod physics;
+
+use app::App;
 
 #[cfg(not(target_arch = "wasm32"))]
 fn main() -> eframe::Result {
@@ -33,15 +34,4 @@ fn main() {
             .await
             .expect("failed to start eframe");
     });
-}
-
-#[derive(Default)]
-struct App {}
-
-impl eframe::App for App {
-    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
-        egui::CentralPanel::default().show(ui, |ui| {
-            ui.heading("Penning Trap");
-        });
-    }
 }

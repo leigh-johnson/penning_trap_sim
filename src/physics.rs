@@ -62,9 +62,6 @@
 //! Units are arbitrary but consistent: every frequency is in the same unit and
 //! times are in its inverse. A convenient choice is `omega_c = 1`.
 
-// Nothing in the UI uses this module yet.
-// #![allow(dead_code)]
-
 /// Trap parameters, expressed as frequencies.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Params {
