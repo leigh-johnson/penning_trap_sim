@@ -6,6 +6,17 @@ project by Leigh Zaman.
 
 ## Run
 
+Native:
+
 ```sh
 cargo run --release
 ```
+
+Web (one-time setup: `rustup target add wasm32-unknown-unknown` and
+`cargo install --locked trunk`):
+
+```sh
+trunk serve --release
+```
+
+Then open http://127.0.0.1:8080.

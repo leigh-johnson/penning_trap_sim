@@ -2365,6 +2365,7 @@ name = "penning_trap_sim"
 version = "0.1.0"
 dependencies = [
  "eframe",
+ "wasm-bindgen-futures",
 ]
 
 [[package]]

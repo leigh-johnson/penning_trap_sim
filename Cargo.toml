@@ -3,6 +3,9 @@ name = "penning_trap_sim"
 version = "0.1.0"
 edition = "2024"
 description = "Interactive simulation of a charged particle in a Penning trap"
-
+authors = ["Leigh Zaman <leighzaman@berkeley.edu>"]
 [dependencies]
 eframe = "0.38"
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+wasm-bindgen-futures = "0.4"
