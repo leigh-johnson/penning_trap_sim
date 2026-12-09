@@ -118,6 +118,12 @@ impl Params {
         self.omega_prime_sq() > 0.0
     }
 
+    /// The cyclotron frequency the motion must exceed to be bounded,
+    /// `2 sqrt(-omega_0^2)`. Zero when `omega_0^2 >= 0`.
+    pub fn critical_omega_c(&self) -> f64 {
+        2.0 * (-self.omega0_sq).max(0.0).sqrt()
+    }
+
     /// `omega'`, or `None` if the motion is unbounded.
     pub fn omega_prime(&self) -> Option<f64> {
         self.is_bound().then(|| self.omega_prime_sq().sqrt())
@@ -334,6 +340,25 @@ mod tests {
         assert!(!at(-0.26).is_bound());
         assert_eq!(at(-0.26).omega_prime(), None);
         assert_eq!(at(-0.26).mode_frequencies(), None);
+    }
+
+    #[test]
+    fn critical_omega_c_separates_bound_from_unbound() {
+        let hill = Params {
+            omega_c: 1.0,
+            omega0_sq: -0.09,
+            gamma: 0.0,
+        };
+        assert_close(hill.critical_omega_c(), 0.6, 1e-12);
+        let with_field = |omega_c| Params { omega_c, ..hill };
+        assert!(with_field(0.61).is_bound());
+        assert!(!with_field(0.59).is_bound());
+
+        let bowl = Params {
+            omega0_sq: 0.3,
+            ..hill
+        };
+        assert_eq!(bowl.critical_omega_c(), 0.0);
     }
 
     #[test]

@@ -1,7 +1,9 @@
-//! The application: the running simulation and the lab-frame view of it.
+//! The application: the running simulation, its controls and the lab-frame
+//! view of it.
 
 use std::collections::VecDeque;
 use std::f64::consts::TAU;
+use std::ops::RangeInclusive;
 
 use eframe::egui;
 
@@ -24,13 +26,24 @@ const TRAIL_CHUNK: usize = 64;
 
 /// Distance from the trap axis to the nearest edge of the view, in simulation
 /// length units.
-const VIEW_HALF_EXTENT: f32 = 1.6;
+const VIEW_HALF_EXTENT: f32 = 2.0;
+/// The simulation stops once the particle is this far from the trap axis.
+const ESCAPE_RADIUS: f64 = 50.0;
+
+const OMEGA_C_RANGE: RangeInclusive<f64> = 0.0..=2.0;
+const OMEGA0_SQ_RANGE: RangeInclusive<f64> = -0.5..=0.5;
+const CYCLOTRON_RADIUS_RANGE: RangeInclusive<f64> = 0.0..=0.6;
+const MAGNETRON_RADIUS_RANGE: RangeInclusive<f64> = 0.0..=1.2;
 
 const TRAIL_COLOR: egui::Color32 = egui::Color32::from_rgb(80, 160, 255);
 const PARTICLE_RADIUS: f32 = 5.0;
 
 pub struct App {
     params: Params,
+    /// Radius of the cyclotron mode at reset.
+    cyclotron_radius: f64,
+    /// Radius of the magnetron mode at reset.
+    magnetron_radius: f64,
     state: State,
     /// Simulated time since the last reset.
     time: f64,
@@ -39,6 +52,8 @@ pub struct App {
     /// Simulated time that is due but shorter than one timestep.
     pending_time: f64,
     running: bool,
+    /// Set once the particle has passed [`ESCAPE_RADIUS`]. Cleared by a reset.
+    escaped: bool,
     /// Recent positions `(x, y)`, oldest first.
     trail: VecDeque<(f64, f64)>,
 }
@@ -50,13 +65,18 @@ impl Default for App {
             omega0_sq: -0.1,
             gamma: 0.0,
         };
+        let cyclotron_radius = 0.3;
+        let magnetron_radius = 1.0;
         let mut app = Self {
             params,
-            state: initial_state(&params),
+            cyclotron_radius,
+            magnetron_radius,
+            state: initial_state(&params, cyclotron_radius, magnetron_radius),
             time: 0.0,
             steps: 0,
             pending_time: 0.0,
             running: true,
+            escaped: false,
             trail: VecDeque::with_capacity(TRAIL_CAPACITY),
         };
         app.reset();
@@ -64,25 +84,47 @@ impl Default for App {
     }
 }
 
-/// A small cyclotron circle riding on a larger magnetron circle.
-fn initial_state(params: &Params) -> State {
+/// The state with the given mode radii, both modes starting on the +x axis.
+///
+/// An unbound trap has no modes, so there the particle starts at rest at the
+/// same position, `x = cyclotron_radius + magnetron_radius`.
+fn initial_state(params: &Params, cyclotron_radius: f64, magnetron_radius: f64) -> State {
     let cyclotron = ModeAmplitude {
-        radius: 0.3,
+        radius: cyclotron_radius,
         phase: 0.0,
     };
     let magnetron = ModeAmplitude {
-        radius: 1.0,
+        radius: magnetron_radius,
         phase: 0.0,
     };
     params
         .state_from_modes(cyclotron, magnetron)
-        .expect("the default trap is bound")
+        .unwrap_or(State {
+            x: cyclotron_radius + magnetron_radius,
+            y: 0.0,
+            vx: 0.0,
+            vy: 0.0,
+        })
+}
+
+/// Draws a vertical mark on a horizontal slider at `fraction` of the way along
+/// its rail. `slider` is the response from adding the slider.
+fn mark_slider(ui: &egui::Ui, slider: &egui::Response, fraction: f32, color: egui::Color32) {
+    // The handle's centre travels the rail's width less one handle radius at
+    // each end. This mirrors egui's own slider layout.
+    let handle_radius = ui.spacing().interact_size.y / 2.5;
+    let left = slider.rect.left() + handle_radius;
+    let right = slider.rect.left() + ui.spacing().slider_width - handle_radius;
+    let x = egui::lerp(left..=right, fraction);
+    ui.painter()
+        .vline(x, slider.rect.y_range(), egui::Stroke::new(2.0, color));
 }
 
 impl App {
     /// Returns the particle to its initial state and clears the trail.
     fn reset(&mut self) {
-        self.state = initial_state(&self.params);
+        self.state = initial_state(&self.params, self.cyclotron_radius, self.magnetron_radius);
+        self.escaped = false;
         self.time = 0.0;
         self.steps = 0;
         self.pending_time = 0.0;
@@ -92,7 +134,12 @@ impl App {
 
     /// Advances the simulation by `duration` of simulated time, in whole
     /// timesteps. Any remainder carries over to the next call.
+    ///
+    /// Does nothing once the particle has escaped.
     fn advance(&mut self, duration: f64) {
+        if self.escaped {
+            return;
+        }
         self.pending_time += duration;
         while self.pending_time >= DT {
             self.pending_time -= DT;
@@ -105,6 +152,12 @@ impl App {
                     self.trail.pop_front();
                 }
                 self.trail.push_back((self.state.x, self.state.y));
+            }
+
+            if self.state.radius() > ESCAPE_RADIUS {
+                self.escaped = true;
+                self.pending_time = 0.0;
+                break;
             }
         }
     }
@@ -121,7 +174,75 @@ impl App {
             ui.separator();
             let cyclotron_periods = self.time * self.params.omega_c / TAU;
             ui.monospace(format!("t = {cyclotron_periods:.1} cyclotron periods"));
+            if self.escaped {
+                ui.separator();
+                ui.colored_label(
+                    ui.visuals().error_fg_color,
+                    "The particle escaped the trap. Press Reset.",
+                );
+            }
         });
+    }
+
+    /// Sliders for the trap parameters and the initial mode radii.
+    fn parameter_panel(&mut self, ui: &mut egui::Ui) {
+        ui.heading("Trap");
+        ui.label("Changes apply to the moving particle.");
+        ui.add_space(4.0);
+
+        ui.label("Magnetic field B, as \u{03c9}c = qB/m");
+        let field_slider =
+            ui.add(egui::Slider::new(&mut self.params.omega_c, OMEGA_C_RANGE).fixed_decimals(2));
+        let critical = self.params.critical_omega_c();
+        if critical > 0.0 {
+            let span = OMEGA_C_RANGE.end() - OMEGA_C_RANGE.start();
+            let fraction = (critical - OMEGA_C_RANGE.start()) / span;
+            mark_slider(
+                ui,
+                &field_slider,
+                fraction as f32,
+                ui.visuals().warn_fg_color,
+            );
+        }
+
+        ui.add_space(4.0);
+        ui.label("Trap strength k, as \u{03c9}0\u{00b2} = k/m");
+        ui.add(egui::Slider::new(&mut self.params.omega0_sq, OMEGA0_SQ_RANGE).fixed_decimals(2));
+
+        ui.add_space(4.0);
+        if self.params.omega0_sq < 0.0 {
+            ui.label(format!(
+                "A hill (k < 0): bound only for \u{03c9}c above {critical:.2}, marked on the B slider."
+            ));
+        } else {
+            ui.label("A bowl (k \u{2265} 0): bound for any B.");
+        }
+        if self.params.is_bound() {
+            ui.label("The motion is bound.");
+        } else {
+            ui.colored_label(ui.visuals().error_fg_color, "The motion is not bound.");
+        }
+
+        ui.separator();
+        ui.heading("Initial conditions");
+        ui.label("Changes restart the simulation.");
+        ui.add_space(4.0);
+
+        ui.label("Cyclotron radius");
+        let cyclotron_slider = ui.add(
+            egui::Slider::new(&mut self.cyclotron_radius, CYCLOTRON_RADIUS_RANGE).fixed_decimals(2),
+        );
+        ui.add_space(4.0);
+        ui.label("Magnetron radius");
+        let magnetron_slider = ui.add(
+            egui::Slider::new(&mut self.magnetron_radius, MAGNETRON_RADIUS_RANGE).fixed_decimals(2),
+        );
+        if cyclotron_slider.changed() || magnetron_slider.changed() {
+            self.reset();
+        }
+        if !self.params.is_bound() {
+            ui.label("An unbound trap has no modes, so the particle starts at rest.");
+        }
     }
 
     /// Draws the trap axis, the trail and the particle as seen in the lab frame.
@@ -177,6 +298,10 @@ impl eframe::App for App {
         }
 
         egui::Panel::top("controls").show(ui, |ui| self.controls(ui));
+        egui::Panel::left("parameters")
+            .resizable(false)
+            .default_size(260.0)
+            .show(ui, |ui| self.parameter_panel(ui));
         egui::CentralPanel::default().show(ui, |ui| self.lab_frame_view(ui));
     }
 }
@@ -217,6 +342,42 @@ mod tests {
         assert_eq!(app.state, start);
         assert_eq!(app.time, 0.0);
         assert_eq!(app.trail.len(), 1);
+    }
+
+    #[test]
+    fn reset_uses_the_current_mode_radii() {
+        let mut app = App {
+            cyclotron_radius: 0.0,
+            magnetron_radius: 0.5,
+            ..App::default()
+        };
+        app.reset();
+        assert!((app.state.radius() - 0.5).abs() < 1e-12);
+        // A pure magnetron circle keeps its radius.
+        app.advance(20.0);
+        assert!((app.state.radius() - 0.5).abs() < 1e-6);
+    }
+
+    #[test]
+    fn particle_in_an_unbound_trap_starts_at_rest_and_escapes() {
+        let mut app = App::default();
+        app.params.omega_c = 0.5 * app.params.critical_omega_c();
+        app.reset();
+        assert_eq!(app.state.speed_sq(), 0.0);
+        assert!((app.state.x - 1.3).abs() < 1e-12);
+
+        app.advance(200.0);
+        assert!(app.escaped);
+        assert!(app.state.radius() > ESCAPE_RADIUS);
+        assert!(app.state.radius().is_finite());
+
+        let (steps, state) = (app.steps, app.state);
+        app.advance(10.0);
+        assert_eq!(app.steps, steps);
+        assert_eq!(app.state, state);
+
+        app.reset();
+        assert!(!app.escaped);
     }
 
     #[test]
