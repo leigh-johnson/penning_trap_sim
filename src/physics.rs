@@ -12,6 +12,16 @@
 //!   the frame rotating at `-omega_c / 2`, where the magnetic force drops out.
 //! - `lambda = -omega_c / 2 +/- omega'`: signed angular frequency of a normal
 //!   mode. Positive is counterclockwise.
+//! - `gamma`: drag rate, for a drag force `-gamma m v`.
+//!
+//! # Equations of motion
+//!
+//! Dividing `m a = q v x B - k r - gamma m v` by `m`:
+//!
+//! ```text
+//! a_x =  omega_c v_y - omega_0^2 x - gamma v_x
+//! a_y = -omega_c v_x - omega_0^2 y - gamma v_y
+//! ```
 //!
 //! # Units
 //!
@@ -28,6 +38,17 @@ pub struct Params {
     pub omega_c: f64,
     /// Trap strength, `omega_0^2 = k / m`. Negative for a Penning trap (`k < 0`).
     pub omega0_sq: f64,
+    /// Drag rate `gamma`, for a drag force `-gamma m v`. Zero for no drag.
+    pub gamma: f64,
+}
+
+/// Position and velocity of the particle in the lab frame.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct State {
+    pub x: f64,
+    pub y: f64,
+    pub vx: f64,
+    pub vy: f64,
 }
 
 /// Signed angular frequencies of the two circular normal modes.
@@ -62,7 +83,7 @@ impl Params {
     }
 
     /// Normal-mode frequencies `lambda = -omega_c / 2 +/- omega'`, or `None`
-    /// if the motion is unbounded.
+    /// if the motion is unbounded. These are the frequencies without drag.
     pub fn mode_frequencies(&self) -> Option<ModeFrequencies> {
         let omega_prime = self.omega_prime()?;
         let half_omega_c = 0.5 * self.omega_c;
@@ -70,6 +91,16 @@ impl Params {
             cyclotron: -(omega_prime + half_omega_c),
             magnetron: omega_prime - half_omega_c,
         })
+    }
+
+    /// Acceleration `(a_x, a_y)` of a particle in the given state, from the
+    /// magnetic, trap and drag forces.
+    pub fn acceleration(&self, state: &State) -> (f64, f64) {
+        let State { x, y, vx, vy } = *state;
+        (
+            self.omega_c * vy - self.omega0_sq * x - self.gamma * vx,
+            -self.omega_c * vx - self.omega0_sq * y - self.gamma * vy,
+        )
     }
 }
 
@@ -91,6 +122,7 @@ mod tests {
             let params = Params {
                 omega_c: 1.0,
                 omega0_sq,
+                gamma: 0.0,
             };
             let modes = params.mode_frequencies().unwrap();
             for lambda in [modes.cyclotron, modes.magnetron] {
@@ -105,6 +137,7 @@ mod tests {
         let params = Params {
             omega_c: 2.0,
             omega0_sq: 0.0,
+            gamma: 0.0,
         };
         let modes = params.mode_frequencies().unwrap();
         assert_close(modes.cyclotron, -2.0, 1e-12);
@@ -116,10 +149,12 @@ mod tests {
         let bowl = Params {
             omega_c: 1.0,
             omega0_sq: 0.1,
+            gamma: 0.0,
         };
         let hill = Params {
             omega_c: 1.0,
             omega0_sq: -0.1,
+            gamma: 0.0,
         };
         assert!(bowl.mode_frequencies().unwrap().magnetron > 0.0);
         assert!(hill.mode_frequencies().unwrap().magnetron < 0.0);
@@ -134,6 +169,7 @@ mod tests {
         let params = Params {
             omega_c: 1.0,
             omega0_sq: -1e-4,
+            gamma: 0.0,
         };
         let modes = params.mode_frequencies().unwrap();
         assert_close(modes.cyclotron, -1.0, 2e-4);
@@ -146,11 +182,105 @@ mod tests {
         let at = |omega0_sq| Params {
             omega_c: 1.0,
             omega0_sq,
+            gamma: 0.0,
         };
         assert!(at(-0.24).is_bound());
         assert!(!at(-0.25).is_bound());
         assert!(!at(-0.26).is_bound());
         assert_eq!(at(-0.26).omega_prime(), None);
         assert_eq!(at(-0.26).mode_frequencies(), None);
+    }
+
+    #[test]
+    fn magnetic_force_turns_a_positive_charge_clockwise() {
+        // v along +x gives a along -y.
+        let params = Params {
+            omega_c: 2.0,
+            omega0_sq: 0.0,
+            gamma: 0.0,
+        };
+        let state = State {
+            x: 0.3,
+            y: -0.7,
+            vx: 1.5,
+            vy: 0.0,
+        };
+        assert_eq!(params.acceleration(&state), (0.0, -3.0));
+    }
+
+    #[test]
+    fn magnetic_force_does_no_work() {
+        let params = Params {
+            omega_c: 1.7,
+            omega0_sq: 0.0,
+            gamma: 0.0,
+        };
+        let state = State {
+            x: 0.0,
+            y: 0.0,
+            vx: 0.6,
+            vy: -1.1,
+        };
+        let (ax, ay) = params.acceleration(&state);
+        assert_close(ax * state.vx + ay * state.vy, 0.0, 1e-12);
+    }
+
+    #[test]
+    fn trap_force_points_inward_for_a_bowl_and_outward_for_a_hill() {
+        let at_rest = State {
+            x: 2.0,
+            y: -1.0,
+            vx: 0.0,
+            vy: 0.0,
+        };
+        let with_trap = |omega0_sq| Params {
+            omega_c: 1.0,
+            omega0_sq,
+            gamma: 0.0,
+        };
+        assert_eq!(with_trap(0.5).acceleration(&at_rest), (-1.0, 0.5));
+        assert_eq!(with_trap(-0.5).acceleration(&at_rest), (1.0, -0.5));
+    }
+
+    #[test]
+    fn drag_opposes_the_velocity() {
+        let params = Params {
+            omega_c: 0.0,
+            omega0_sq: 0.0,
+            gamma: 0.5,
+        };
+        let state = State {
+            x: 1.0,
+            y: 1.0,
+            vx: 2.0,
+            vy: -4.0,
+        };
+        assert_eq!(params.acceleration(&state), (-1.0, 2.0));
+    }
+
+    #[test]
+    fn a_mode_circle_has_exactly_the_centripetal_acceleration() {
+        // A particle at (r, 0) moving at (0, r lambda) is on a circle of radius
+        // r at angular rate lambda, which needs a = (-lambda^2 r, 0).
+        let radius = 1.3;
+        for omega0_sq in [-0.2, 0.3] {
+            let params = Params {
+                omega_c: 1.0,
+                omega0_sq,
+                gamma: 0.0,
+            };
+            let modes = params.mode_frequencies().unwrap();
+            for lambda in [modes.cyclotron, modes.magnetron] {
+                let state = State {
+                    x: radius,
+                    y: 0.0,
+                    vx: 0.0,
+                    vy: radius * lambda,
+                };
+                let (ax, ay) = params.acceleration(&state);
+                assert_close(ax, -lambda * lambda * radius, 1e-12);
+                assert_close(ay, 0.0, 1e-12);
+            }
+        }
     }
 }
