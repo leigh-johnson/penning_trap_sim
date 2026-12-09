@@ -190,7 +190,7 @@ impl App {
         ui.label("Changes apply to the moving particle.");
         ui.add_space(4.0);
 
-        ui.label("Magnetic field B, as \u{03c9}c = qB/m");
+        ui.label("Magnetic field B \n \u{03c9}_c = qB/m");
         let field_slider =
             ui.add(egui::Slider::new(&mut self.params.omega_c, OMEGA_C_RANGE).fixed_decimals(2));
         let critical = self.params.critical_omega_c();
@@ -206,7 +206,7 @@ impl App {
         }
 
         ui.add_space(4.0);
-        ui.label("Trap strength k, as \u{03c9}0\u{00b2} = k/m");
+        ui.label("Trap strength k \n \u{03c9}_0 = sqrt(k/m)");
         ui.add(egui::Slider::new(&mut self.params.omega0_sq, OMEGA0_SQ_RANGE).fixed_decimals(2));
 
         ui.add_space(4.0);
