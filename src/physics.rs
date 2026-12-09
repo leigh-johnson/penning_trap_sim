@@ -23,6 +23,19 @@
 //! a_y = -omega_c v_x - omega_0^2 y - gamma v_y
 //! ```
 //!
+//! # Normal modes
+//!
+//! Without drag, and when the motion is bounded, the general solution is a sum
+//! of two circular motions about the trap axis. Writing `u = x + i y`:
+//!
+//! ```text
+//! u(t) = r_c exp(i (lambda_c t + theta_c)) + r_m exp(i (lambda_m t + theta_m))
+//! ```
+//!
+//! The first term is the fast cyclotron mode and the second is the slow
+//! magnetron (drift) mode. [`Params::state_from_modes`] evaluates this at
+//! `t = 0` to give initial conditions.
+//!
 //! # Observables
 //!
 //! The model has no mass of its own, so energy and angular momentum are given
@@ -83,6 +96,16 @@ pub struct ModeFrequencies {
     pub magnetron: f64,
 }
 
+/// Radius and starting phase of one circular normal mode.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ModeAmplitude {
+    /// Radius of the mode's circle.
+    pub radius: f64,
+    /// Angle of the mode's position on its circle at `t = 0`, in radians,
+    /// counterclockwise from the +x axis.
+    pub phase: f64,
+}
+
 impl Params {
     /// `omega'^2 = omega_0^2 + omega_c^2 / 4`.
     ///
@@ -112,6 +135,37 @@ impl Params {
             cyclotron: -(omega_prime + half_omega_c),
             magnetron: omega_prime - half_omega_c,
         })
+    }
+
+    /// State at `t = 0` of a particle with the given cyclotron and magnetron
+    /// mode amplitudes, or `None` if the motion is unbounded.
+    ///
+    /// The position is the sum of the two modes' positions on their circles.
+    /// Each mode contributes a velocity `radius * lambda`, a quarter turn
+    /// counterclockwise from its position.
+    pub fn state_from_modes(
+        &self,
+        cyclotron: ModeAmplitude,
+        magnetron: ModeAmplitude,
+    ) -> Option<State> {
+        let frequencies = self.mode_frequencies()?;
+        let mut state = State {
+            x: 0.0,
+            y: 0.0,
+            vx: 0.0,
+            vy: 0.0,
+        };
+        for (mode, lambda) in [
+            (cyclotron, frequencies.cyclotron),
+            (magnetron, frequencies.magnetron),
+        ] {
+            let (sin, cos) = mode.phase.sin_cos();
+            state.x += mode.radius * cos;
+            state.y += mode.radius * sin;
+            state.vx -= mode.radius * lambda * sin;
+            state.vy += mode.radius * lambda * cos;
+        }
+        Some(state)
     }
 
     /// Acceleration `(a_x, a_y)` of a particle in the given state, from the
@@ -664,5 +718,171 @@ mod tests {
         let dt = 1e-4;
         let rate = (params.energy(&params.step(&state, dt)) - params.energy(&state)) / dt;
         assert_close(rate, -params.gamma * state.speed_sq(), 1e-5);
+    }
+
+    const NO_MODE: ModeAmplitude = ModeAmplitude {
+        radius: 0.0,
+        phase: 0.0,
+    };
+
+    fn assert_states_close(actual: &State, expected: &State, tolerance: f64) {
+        assert_close(actual.x, expected.x, tolerance);
+        assert_close(actual.y, expected.y, tolerance);
+        assert_close(actual.vx, expected.vx, tolerance);
+        assert_close(actual.vy, expected.vy, tolerance);
+    }
+
+    #[test]
+    fn a_single_mode_at_zero_phase_starts_on_its_circle_at_the_x_axis() {
+        for omega0_sq in [-0.2, 0.3] {
+            let params = Params {
+                omega_c: 1.0,
+                omega0_sq,
+                gamma: 0.0,
+            };
+            let modes = params.mode_frequencies().unwrap();
+            let on_x_axis = ModeAmplitude {
+                radius: 1.3,
+                phase: 0.0,
+            };
+            let cyclotron = params.state_from_modes(on_x_axis, NO_MODE).unwrap();
+            let magnetron = params.state_from_modes(NO_MODE, on_x_axis).unwrap();
+            assert_states_close(&cyclotron, &on_circle(1.3, modes.cyclotron), 1e-12);
+            assert_states_close(&magnetron, &on_circle(1.3, modes.magnetron), 1e-12);
+        }
+    }
+
+    #[test]
+    fn phase_rotates_the_starting_point_counterclockwise() {
+        let params = Params {
+            omega_c: 1.0,
+            omega0_sq: 0.3,
+            gamma: 0.0,
+        };
+        let lambda = params.mode_frequencies().unwrap().magnetron;
+        let quarter_turn = ModeAmplitude {
+            radius: 2.0,
+            phase: 0.25 * TAU,
+        };
+        let state = params.state_from_modes(NO_MODE, quarter_turn).unwrap();
+        let expected = State {
+            x: 0.0,
+            y: 2.0,
+            vx: -2.0 * lambda,
+            vy: 0.0,
+        };
+        assert_states_close(&state, &expected, 1e-12);
+    }
+
+    #[test]
+    fn two_modes_superpose_linearly() {
+        let params = Params {
+            omega_c: 1.0,
+            omega0_sq: -0.2,
+            gamma: 0.0,
+        };
+        let cyclotron = ModeAmplitude {
+            radius: 0.4,
+            phase: 1.1,
+        };
+        let magnetron = ModeAmplitude {
+            radius: 1.5,
+            phase: -0.7,
+        };
+        let both = params.state_from_modes(cyclotron, magnetron).unwrap();
+        let fast = params.state_from_modes(cyclotron, NO_MODE).unwrap();
+        let slow = params.state_from_modes(NO_MODE, magnetron).unwrap();
+        let sum = State {
+            x: fast.x + slow.x,
+            y: fast.y + slow.y,
+            vx: fast.vx + slow.vx,
+            vy: fast.vy + slow.vy,
+        };
+        assert_states_close(&both, &sum, 1e-12);
+    }
+
+    #[test]
+    fn integration_advances_each_mode_phase_at_its_own_frequency() {
+        // The analytic solution at time t is the same pair of modes with each
+        // phase advanced by lambda t.
+        let duration = 7.0;
+        for omega0_sq in [-0.2, 0.3] {
+            let params = Params {
+                omega_c: 1.0,
+                omega0_sq,
+                gamma: 0.0,
+            };
+            let modes = params.mode_frequencies().unwrap();
+            let cyclotron = ModeAmplitude {
+                radius: 0.4,
+                phase: 1.1,
+            };
+            let magnetron = ModeAmplitude {
+                radius: 1.5,
+                phase: -0.7,
+            };
+            let start = params.state_from_modes(cyclotron, magnetron).unwrap();
+            let integrated = evolve(&params, start, duration, 7000);
+            let analytic = params
+                .state_from_modes(
+                    ModeAmplitude {
+                        phase: cyclotron.phase + modes.cyclotron * duration,
+                        ..cyclotron
+                    },
+                    ModeAmplitude {
+                        phase: magnetron.phase + modes.magnetron * duration,
+                        ..magnetron
+                    },
+                )
+                .unwrap();
+            assert_states_close(&integrated, &analytic, 1e-9);
+        }
+    }
+
+    #[test]
+    fn mode_radii_set_the_angular_momentum_and_energy() {
+        // With actions J_a = omega' r_m^2 and J_b = omega' r_c^2 (per unit
+        // mass): p_phi = J_a - J_b and E = lambda_m J_a + |lambda_c| J_b,
+        // whatever the phases.
+        for omega0_sq in [-0.2, 0.3] {
+            let params = Params {
+                omega_c: 1.0,
+                omega0_sq,
+                gamma: 0.0,
+            };
+            let omega_prime = params.omega_prime().unwrap();
+            let modes = params.mode_frequencies().unwrap();
+            let cyclotron = ModeAmplitude {
+                radius: 0.4,
+                phase: 1.1,
+            };
+            let magnetron = ModeAmplitude {
+                radius: 1.5,
+                phase: -0.7,
+            };
+            let state = params.state_from_modes(cyclotron, magnetron).unwrap();
+            let j_a = omega_prime * magnetron.radius * magnetron.radius;
+            let j_b = omega_prime * cyclotron.radius * cyclotron.radius;
+            assert_close(params.canonical_angular_momentum(&state), j_a - j_b, 1e-12);
+            assert_close(
+                params.energy(&state),
+                modes.magnetron * j_a + modes.cyclotron.abs() * j_b,
+                1e-12,
+            );
+        }
+    }
+
+    #[test]
+    fn no_mode_state_exists_when_the_trap_is_unbound() {
+        let params = Params {
+            omega_c: 1.0,
+            omega0_sq: -1.0,
+            gamma: 0.0,
+        };
+        let mode = ModeAmplitude {
+            radius: 1.0,
+            phase: 0.0,
+        };
+        assert_eq!(params.state_from_modes(mode, mode), None);
     }
 }
