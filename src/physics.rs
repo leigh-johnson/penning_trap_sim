@@ -36,6 +36,14 @@
 //! magnetron (drift) mode. [`Params::state_from_modes`] evaluates this at
 //! `t = 0` to give initial conditions.
 //!
+//! # Rotating frame
+//!
+//! In a frame turning at angular velocity `-omega_c / 2`, the Coriolis force
+//! cancels the magnetic force and the particle is a 2D isotropic oscillator of
+//! frequency `omega'`. There the cyclotron mode turns at `-omega'` and the
+//! magnetron mode at `+omega'`, so the path is an ellipse centred on the trap
+//! axis. See [`Params::rotating_frame_rate`].
+//!
 //! # Observables
 //!
 //! The model has no mass of its own, so energy and angular momentum are given
@@ -122,6 +130,12 @@ impl Params {
     /// `2 sqrt(-omega_0^2)`. Zero when `omega_0^2 >= 0`.
     pub fn critical_omega_c(&self) -> f64 {
         2.0 * (-self.omega0_sq).max(0.0).sqrt()
+    }
+
+    /// Angular velocity `-omega_c / 2` of the frame in which the magnetic
+    /// force drops out. Negative is clockwise.
+    pub fn rotating_frame_rate(&self) -> f64 {
+        -0.5 * self.omega_c
     }
 
     /// `omega'`, or `None` if the motion is unbounded.
@@ -227,6 +241,13 @@ impl State {
     /// Distance `r` from the trap axis.
     pub fn radius(&self) -> f64 {
         self.x.hypot(self.y)
+    }
+
+    /// Position `(x', y')` in a frame whose axes are turned counterclockwise
+    /// by `angle` radians from the lab axes.
+    pub fn position_in_rotated_frame(&self, angle: f64) -> (f64, f64) {
+        let (sin, cos) = angle.sin_cos();
+        (self.x * cos + self.y * sin, -self.x * sin + self.y * cos)
     }
 
     /// `v^2 = v_x^2 + v_y^2`.
@@ -906,5 +927,44 @@ mod tests {
             phase: 0.0,
         };
         assert_eq!(params.state_from_modes(mode, mode), None);
+    }
+
+    #[test]
+    fn rotated_frame_position_turns_the_opposite_way_to_the_frame() {
+        let on_x_axis = State {
+            x: 1.0,
+            y: 0.0,
+            vx: 0.0,
+            vy: 0.0,
+        };
+        // Seen from axes turned a quarter turn counterclockwise, a point on
+        // the lab +x axis lies on the -y' axis.
+        let (x, y) = on_x_axis.position_in_rotated_frame(0.25 * TAU);
+        assert_close(x, 0.0, 1e-12);
+        assert_close(y, -1.0, 1e-12);
+    }
+
+    #[test]
+    fn modes_turn_at_plus_and_minus_omega_prime_in_the_rotating_frame() {
+        let duration = 3.0;
+        for omega0_sq in [-0.2, 0.3] {
+            let params = Params {
+                omega_c: 1.0,
+                omega0_sq,
+                gamma: 0.0,
+            };
+            let omega_prime = params.omega_prime().unwrap();
+            let modes = params.mode_frequencies().unwrap();
+            let frame_angle = params.rotating_frame_rate() * duration;
+            for (lambda, rate) in [
+                (modes.magnetron, omega_prime),
+                (modes.cyclotron, -omega_prime),
+            ] {
+                let end = evolve(&params, on_circle(1.3, lambda), duration, 3000);
+                let (x, y) = end.position_in_rotated_frame(frame_angle);
+                assert_close(x, 1.3 * (rate * duration).cos(), 1e-9);
+                assert_close(y, 1.3 * (rate * duration).sin(), 1e-9);
+            }
+        }
     }
 }

@@ -1,5 +1,5 @@
-//! The application: the running simulation, its controls and the lab-frame
-//! view of it.
+//! The application: the running simulation, its controls, and views of it in
+//! the lab frame and the rotating frame.
 
 use std::collections::VecDeque;
 use std::f64::consts::TAU;
@@ -35,8 +35,18 @@ const OMEGA0_SQ_RANGE: RangeInclusive<f64> = -0.5..=0.5;
 const CYCLOTRON_RADIUS_RANGE: RangeInclusive<f64> = 0.0..=0.6;
 const MAGNETRON_RADIUS_RANGE: RangeInclusive<f64> = 0.0..=1.2;
 
+/// Gap between a view and the edge of its half of the window, in points.
+const VIEW_MARGIN: f32 = 4.0;
+
 const TRAIL_COLOR: egui::Color32 = egui::Color32::from_rgb(80, 160, 255);
 const PARTICLE_RADIUS: f32 = 5.0;
+
+/// One recorded position of the particle, in both frames.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct TrailPoint {
+    lab: (f64, f64),
+    rotating: (f64, f64),
+}
 
 pub struct App {
     params: Params,
@@ -47,6 +57,9 @@ pub struct App {
     state: State,
     /// Simulated time since the last reset.
     time: f64,
+    /// Angle of the rotating frame's axes from the lab axes, in radians.
+    /// The frame turns at `-omega_c / 2` and is aligned with the lab at reset.
+    frame_angle: f64,
     /// Timesteps taken since the last reset.
     steps: u64,
     /// Simulated time that is due but shorter than one timestep.
@@ -54,8 +67,8 @@ pub struct App {
     running: bool,
     /// Set once the particle has passed [`ESCAPE_RADIUS`]. Cleared by a reset.
     escaped: bool,
-    /// Recent positions `(x, y)`, oldest first.
-    trail: VecDeque<(f64, f64)>,
+    /// Recent positions, oldest first.
+    trail: VecDeque<TrailPoint>,
 }
 
 impl Default for App {
@@ -73,6 +86,7 @@ impl Default for App {
             magnetron_radius,
             state: initial_state(&params, cyclotron_radius, magnetron_radius),
             time: 0.0,
+            frame_angle: 0.0,
             steps: 0,
             pending_time: 0.0,
             running: true,
@@ -126,10 +140,19 @@ impl App {
         self.state = initial_state(&self.params, self.cyclotron_radius, self.magnetron_radius);
         self.escaped = false;
         self.time = 0.0;
+        self.frame_angle = 0.0;
         self.steps = 0;
         self.pending_time = 0.0;
         self.trail.clear();
-        self.trail.push_back((self.state.x, self.state.y));
+        self.trail.push_back(self.current_point());
+    }
+
+    /// The particle's present position in both frames.
+    fn current_point(&self) -> TrailPoint {
+        TrailPoint {
+            lab: (self.state.x, self.state.y),
+            rotating: self.state.position_in_rotated_frame(self.frame_angle),
+        }
     }
 
     /// Advances the simulation by `duration` of simulated time, in whole
@@ -144,6 +167,7 @@ impl App {
         while self.pending_time >= DT {
             self.pending_time -= DT;
             self.state = self.params.step(&self.state, DT);
+            self.frame_angle += self.params.rotating_frame_rate() * DT;
             self.steps += 1;
             self.time = self.steps as f64 * DT;
 
@@ -151,7 +175,7 @@ impl App {
                 if self.trail.len() == TRAIL_CAPACITY {
                     self.trail.pop_front();
                 }
-                self.trail.push_back((self.state.x, self.state.y));
+                self.trail.push_back(self.current_point());
             }
 
             if self.state.radius() > ESCAPE_RADIUS {
@@ -245,10 +269,47 @@ impl App {
         }
     }
 
-    /// Draws the trap axis, the trail and the particle as seen in the lab frame.
-    fn lab_frame_view(&self, ui: &mut egui::Ui) {
+    /// Draws the lab-frame and rotating-frame views, side by side when the
+    /// space is wider than it is tall and stacked otherwise.
+    fn views(&self, ui: &mut egui::Ui) {
         let (response, painter) = ui.allocate_painter(ui.available_size(), egui::Sense::hover());
         let rect = response.rect;
+        let (first, second) = if rect.width() >= rect.height() {
+            rect.split_left_right_at_fraction(0.5)
+        } else {
+            rect.split_top_bottom_at_fraction(0.5)
+        };
+
+        self.trajectory_view(
+            ui,
+            &painter,
+            first.shrink(VIEW_MARGIN),
+            "Lab frame",
+            "Fast cyclotron circles on a slow magnetron drift",
+            |point| point.lab,
+        );
+        self.trajectory_view(
+            ui,
+            &painter,
+            second.shrink(VIEW_MARGIN),
+            "Rotating frame",
+            "Turning at -\u{03c9}c/2: no magnetic force, an oscillator at \u{03c9}'",
+            |point| point.rotating,
+        );
+    }
+
+    /// Draws the trap axis, the trail and the particle inside `rect`, taking
+    /// each position from `position`.
+    fn trajectory_view(
+        &self,
+        ui: &egui::Ui,
+        painter: &egui::Painter,
+        rect: egui::Rect,
+        title: &str,
+        subtitle: &str,
+        position: impl Fn(&TrailPoint) -> (f64, f64),
+    ) {
+        let painter = painter.with_clip_rect(rect);
         let center = rect.center();
         let scale = 0.5 * rect.width().min(rect.height()) / VIEW_HALF_EXTENT;
         // Screen y grows downward, so flip it to keep counterclockwise motion
@@ -257,12 +318,17 @@ impl App {
             |(x, y): (f64, f64)| center + egui::vec2(x as f32 * scale, -(y as f32) * scale);
 
         let axis_stroke = egui::Stroke::new(1.0, ui.visuals().weak_text_color());
+        painter.rect_stroke(rect, 0.0, axis_stroke, egui::StrokeKind::Inside);
         painter.hline(rect.x_range(), center.y, axis_stroke);
         painter.vline(center.x, rect.y_range(), axis_stroke);
 
         // The trail fades from transparent at its oldest point to opaque at
         // the particle. Drawing it in chunks keeps the number of shapes small.
-        let points: Vec<egui::Pos2> = self.trail.iter().copied().map(to_screen).collect();
+        let points: Vec<egui::Pos2> = self
+            .trail
+            .iter()
+            .map(|point| to_screen(position(point)))
+            .collect();
         let last = points.len() - 1;
         for start in (0..last).step_by(TRAIL_CHUNK) {
             let end = (start + TRAIL_CHUNK).min(last);
@@ -274,17 +340,25 @@ impl App {
         }
 
         painter.circle_filled(
-            to_screen((self.state.x, self.state.y)),
+            to_screen(position(&self.current_point())),
             PARTICLE_RADIUS,
             ui.visuals().strong_text_color(),
         );
 
+        let title_pos = rect.left_top() + egui::vec2(8.0, 8.0);
         painter.text(
-            rect.left_top() + egui::vec2(8.0, 8.0),
+            title_pos,
             egui::Align2::LEFT_TOP,
-            "Lab frame",
+            title,
             egui::FontId::proportional(16.0),
             ui.visuals().text_color(),
+        );
+        painter.text(
+            title_pos + egui::vec2(0.0, 22.0),
+            egui::Align2::LEFT_TOP,
+            subtitle,
+            egui::FontId::proportional(12.0),
+            ui.visuals().weak_text_color(),
         );
     }
 }
@@ -302,7 +376,7 @@ impl eframe::App for App {
             .resizable(false)
             .default_size(260.0)
             .show(ui, |ui| self.parameter_panel(ui));
-        egui::CentralPanel::default().show(ui, |ui| self.lab_frame_view(ui));
+        egui::CentralPanel::default().show(ui, |ui| self.views(ui));
     }
 }
 
@@ -324,12 +398,12 @@ mod tests {
     fn trail_starts_at_the_particle_and_never_exceeds_its_capacity() {
         let mut app = App::default();
         assert_eq!(app.trail.len(), 1);
-        assert_eq!(app.trail[0], (app.state.x, app.state.y));
+        assert_eq!(app.trail[0].lab, (app.state.x, app.state.y));
 
         let steps_to_overfill = (TRAIL_CAPACITY as u64 + 10) * STEPS_PER_TRAIL_POINT;
         app.advance(steps_to_overfill as f64 * DT + 0.5 * DT);
         assert_eq!(app.trail.len(), TRAIL_CAPACITY);
-        assert_eq!(*app.trail.back().unwrap(), (app.state.x, app.state.y));
+        assert_eq!(app.trail.back().unwrap().lab, (app.state.x, app.state.y));
     }
 
     #[test]
@@ -378,6 +452,42 @@ mod tests {
 
         app.reset();
         assert!(!app.escaped);
+    }
+
+    #[test]
+    fn frames_coincide_at_reset() {
+        let mut app = App::default();
+        app.advance(5.0);
+        app.reset();
+        assert_eq!(app.frame_angle, 0.0);
+        assert_eq!(app.trail[0].rotating, app.trail[0].lab);
+    }
+
+    #[test]
+    fn rotating_frame_path_is_an_ellipse_set_by_the_mode_radii() {
+        // The two modes counter-rotate at omega', so the distance from the
+        // axis swings between |r_m - r_c| and r_m + r_c.
+        let mut app = App::default();
+        let (inner, outer) = (
+            app.magnetron_radius - app.cyclotron_radius,
+            app.magnetron_radius + app.cyclotron_radius,
+        );
+        let period = TAU / app.params.omega_prime().unwrap();
+        app.advance(period);
+
+        let radii: Vec<f64> = app
+            .trail
+            .iter()
+            .map(|point| point.rotating.0.hypot(point.rotating.1))
+            .collect();
+        let min = radii.iter().copied().fold(f64::INFINITY, f64::min);
+        let max = radii.iter().copied().fold(0.0, f64::max);
+        assert!((min - inner).abs() < 1e-3, "inner radius was {min}");
+        assert!((max - outer).abs() < 1e-3, "outer radius was {max}");
+
+        // After one period of omega' the ellipse has closed.
+        let (start, end) = (app.trail[0].rotating, app.current_point().rotating);
+        assert!((end.0 - start.0).hypot(end.1 - start.1) < 1e-2);
     }
 
     #[test]
