@@ -1,5 +1,7 @@
 use eframe::egui;
 
+mod physics;
+
 #[cfg(not(target_arch = "wasm32"))]
 fn main() -> eframe::Result {
     eframe::run_native(
