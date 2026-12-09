@@ -23,6 +23,13 @@
 //! a_y = -omega_c v_x - omega_0^2 y - gamma v_y
 //! ```
 //!
+//! # Integration
+//!
+//! [`Params::step`] advances a [`State`] by one fixed timestep with the
+//! classical fourth-order Runge-Kutta method (RK4). The error per unit time
+//! scales as `dt^4`, so `dt` should be a small fraction of the cyclotron period
+//! `2 pi / omega_c`.
+//!
 //! # Units
 //!
 //! Units are arbitrary but consistent: every frequency is in the same unit and
@@ -102,11 +109,45 @@ impl Params {
             -self.omega_c * vx - self.omega0_sq * y - self.gamma * vy,
         )
     }
+
+    /// Time derivative `[v_x, v_y, a_x, a_y]` of the state `[x, y, v_x, v_y]`.
+    fn derivative(&self, state: &State) -> [f64; 4] {
+        let (ax, ay) = self.acceleration(state);
+        [state.vx, state.vy, ax, ay]
+    }
+
+    /// Advances `state` by one timestep `dt` using RK4.
+    pub fn step(&self, state: &State, dt: f64) -> State {
+        let k1 = self.derivative(state);
+        let k2 = self.derivative(&state.advanced(&k1, 0.5 * dt));
+        let k3 = self.derivative(&state.advanced(&k2, 0.5 * dt));
+        let k4 = self.derivative(&state.advanced(&k3, dt));
+
+        let mut slope = [0.0; 4];
+        for i in 0..4 {
+            slope[i] = (k1[i] + 2.0 * k2[i] + 2.0 * k3[i] + k4[i]) / 6.0;
+        }
+        state.advanced(&slope, dt)
+    }
+}
+
+impl State {
+    /// The state moved a time `dt` along the constant derivative
+    /// `[v_x, v_y, a_x, a_y]`.
+    fn advanced(&self, derivative: &[f64; 4], dt: f64) -> State {
+        State {
+            x: self.x + dt * derivative[0],
+            y: self.y + dt * derivative[1],
+            vx: self.vx + dt * derivative[2],
+            vy: self.vy + dt * derivative[3],
+        }
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::f64::consts::TAU;
 
     fn assert_close(actual: f64, expected: f64, tolerance: f64) {
         assert!(
@@ -282,5 +323,160 @@ mod tests {
                 assert_close(ay, 0.0, 1e-12);
             }
         }
+    }
+
+    /// A particle at `(radius, 0)` on a circle at angular rate `lambda`.
+    fn on_circle(radius: f64, lambda: f64) -> State {
+        State {
+            x: radius,
+            y: 0.0,
+            vx: 0.0,
+            vy: radius * lambda,
+        }
+    }
+
+    /// Integrates for a total time `duration` in `steps` equal timesteps.
+    fn evolve(params: &Params, state: State, duration: f64, steps: usize) -> State {
+        let dt = duration / steps as f64;
+        (0..steps).fold(state, |state, _| params.step(&state, dt))
+    }
+
+    fn radius(state: &State) -> f64 {
+        state.x.hypot(state.y)
+    }
+
+    #[test]
+    fn a_mode_circle_closes_after_one_period() {
+        for omega0_sq in [-0.2, 0.3] {
+            let params = Params {
+                omega_c: 1.0,
+                omega0_sq,
+                gamma: 0.0,
+            };
+            let modes = params.mode_frequencies().unwrap();
+            for lambda in [modes.cyclotron, modes.magnetron] {
+                let start = on_circle(1.3, lambda);
+                let end = evolve(&params, start, TAU / lambda.abs(), 2000);
+                assert_close(end.x, start.x, 1e-9);
+                assert_close(end.y, start.y, 1e-9);
+                assert_close(end.vx, start.vx, 1e-9);
+                assert_close(end.vy, start.vy, 1e-9);
+            }
+        }
+    }
+
+    #[test]
+    fn a_mode_circle_turns_in_the_direction_of_its_frequency() {
+        // After a quarter period the particle is at (0, r) if lambda > 0 and at
+        // (0, -r) if lambda < 0.
+        let params = Params {
+            omega_c: 1.0,
+            omega0_sq: 0.3,
+            gamma: 0.0,
+        };
+        let modes = params.mode_frequencies().unwrap();
+        for lambda in [modes.cyclotron, modes.magnetron] {
+            let end = evolve(
+                &params,
+                on_circle(1.3, lambda),
+                0.25 * TAU / lambda.abs(),
+                500,
+            );
+            assert_close(end.x, 0.0, 1e-9);
+            assert_close(end.y, 1.3 * lambda.signum(), 1e-9);
+        }
+    }
+
+    #[test]
+    fn radius_of_a_mode_circle_does_not_drift_over_many_periods() {
+        let params = Params {
+            omega_c: 1.0,
+            omega0_sq: -0.2,
+            gamma: 0.0,
+        };
+        let modes = params.mode_frequencies().unwrap();
+        for lambda in [modes.cyclotron, modes.magnetron] {
+            // 100 periods at 200 steps per period.
+            let end = evolve(
+                &params,
+                on_circle(1.0, lambda),
+                100.0 * TAU / lambda.abs(),
+                20_000,
+            );
+            assert_close(radius(&end), 1.0, 1e-6);
+        }
+    }
+
+    #[test]
+    fn halving_the_timestep_cuts_the_error_sixteenfold() {
+        let params = Params {
+            omega_c: 1.0,
+            omega0_sq: -0.2,
+            gamma: 0.0,
+        };
+        let lambda = params.mode_frequencies().unwrap().cyclotron;
+        let start = on_circle(1.0, lambda);
+        let error = |steps| {
+            let end = evolve(&params, start, TAU / lambda.abs(), steps);
+            (end.x - start.x).hypot(end.y - start.y)
+        };
+        let ratio = error(50) / error(100);
+        assert!((14.0..18.0).contains(&ratio), "error ratio was {ratio}");
+    }
+
+    #[test]
+    fn particle_runs_away_when_the_trap_is_unbound() {
+        let params = Params {
+            omega_c: 1.0,
+            omega0_sq: -1.0,
+            gamma: 0.0,
+        };
+        assert!(!params.is_bound());
+        let start = State {
+            x: 1.0,
+            y: 0.0,
+            vx: 0.0,
+            vy: 0.0,
+        };
+        let end = evolve(&params, start, 10.0, 1000);
+        assert!(radius(&end) > 100.0);
+    }
+
+    #[test]
+    fn free_particle_with_drag_slows_exponentially() {
+        // With no field and no trap: v(t) = v0 exp(-gamma t) and
+        // x(t) = v0 (1 - exp(-gamma t)) / gamma.
+        let params = Params {
+            omega_c: 0.0,
+            omega0_sq: 0.0,
+            gamma: 0.5,
+        };
+        let start = State {
+            x: 0.0,
+            y: 0.0,
+            vx: 2.0,
+            vy: 0.0,
+        };
+        let end = evolve(&params, start, 3.0, 300);
+        let decay = (-0.5_f64 * 3.0).exp();
+        assert_close(end.vx, 2.0 * decay, 1e-9);
+        assert_close(end.x, 2.0 * (1.0 - decay) / 0.5, 1e-9);
+        assert_close(end.y, 0.0, 1e-12);
+    }
+
+    #[test]
+    fn drag_shrinks_the_cyclotron_orbit_and_grows_the_magnetron_orbit() {
+        // For k < 0 the magnetron mode has negative energy, so losing energy
+        // to drag makes its radius grow.
+        let params = Params {
+            omega_c: 1.0,
+            omega0_sq: -0.2,
+            gamma: 0.01,
+        };
+        let modes = params.mode_frequencies().unwrap();
+        let cyclotron = evolve(&params, on_circle(1.0, modes.cyclotron), 50.0, 5000);
+        let magnetron = evolve(&params, on_circle(1.0, modes.magnetron), 50.0, 5000);
+        assert!(radius(&cyclotron) < 0.9);
+        assert!(radius(&magnetron) > 1.1);
     }
 }
