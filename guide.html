@@ -259,23 +259,13 @@
       <h2 id="manual">Instruction manual</h2>
 
       <p>
-        The applet follows one positively charged particle moving in a plane.
-        A uniform magnetic field points out of the screen. A potential
-        \(V = \tfrac12 k r^2\) pushes the particle away from the centre when
-        \(k &lt; 0\), a hill, and pulls it in when \(k &gt; 0\), a bowl. With
-        \(k &lt; 0\) this is the motion in the radial plane of a Penning trap.
+        The applet follows one positively charged particle moving in a 2D plane.
+        A uniform magnetic field points out of the screen. A scalar potential
+        \(V = \tfrac12 k r^2\) is applied in the plane. When \(k &lt; 0\), the potential forms a hill, and when \(k &gt; 0\), it forms a bowl.
       </p>
 
-      <h3>What is on screen</h3>
+      <h3>Simulation Elements</h3>
       <ul>
-        <li>
-          <strong>Top bar.</strong> Pause or Play, Reset, and the elapsed time
-          in cyclotron periods.
-        </li>
-        <li>
-          <strong>Left panel.</strong> Sliders for the trap and for the
-          starting orbit.
-        </li>
         <li>
           <strong>Lab frame.</strong> The
           <span class="swatch" style="--swatch: var(--particle)"></span>white
@@ -295,9 +285,7 @@
           radius.
         </li>
         <li>
-          <strong>Plots.</strong> Angular momentum on the left and energy on
-          the right, both per unit mass, against time. They cover the same
-          stretch of time as the blue paths.
+          <strong>Plots.</strong> Angular momentum (left) and energy (right) are plotted as functions of time, showing the same interval of time as the blue paths.
         </li>
       </ul>
 
@@ -329,8 +317,8 @@
             <td>Magnetic field \(B\)</td>
             <td class="nowrap">\(\omega_c\): 0 to 2</td>
             <td>
-              Sets \(\omega_c = qB/m\). Applies at once to the moving
-              particle. On a hill, an
+              Sets cyclotron frequency \( \omega_c = qB/m\). Applies at once to the moving
+              particle. <A:tel></A:tel>An
               <span class="swatch" style="--swatch: var(--threshold)"></span
               >orange tick on the slider marks the weakest field that still
               confines the particle.
@@ -341,23 +329,23 @@
             <td class="nowrap">\(\omega_0^2\): −0.5 to 0.5</td>
             <td>
               Sets \(\omega_0^2 = k/m\). Negative is a hill and positive is a
-              bowl. Applies at once.
+              bowl.
             </td>
           </tr>
           <tr>
             <td>Drag \(\gamma\)</td>
             <td class="nowrap">0 to 0.2</td>
             <td>
-              Adds a friction force \(-\gamma m \mathbf{v}\). Zero means no
-              friction. Applies at once.
+              Adds a dissipative friction force \(-\gamma m \mathbf{v}\). Zero means no
+              friction.
             </td>
           </tr>
           <tr>
             <td>Cyclotron radius</td>
             <td class="nowrap">0 to 0.6</td>
             <td rowspan="2">
-              The starting radii of the fast and slow circular motions.
-              Changing either one restarts the simulation.
+              The starting radii of the fast (cyclotron) and slow (magnetron) circular motion of the particle.
+              Changing either of these values restarts the simulation.
             </td>
           </tr>
           <tr>
@@ -378,7 +366,7 @@
           periods at the current field.
         </li>
         <li>
-          <strong>Length.</strong> Arbitrary. Each view spans −2 to 2 along
+          <strong>Length.</strong> Arbitrary. Each view spans -2 to 2 along
           its shorter side.
         </li>
         <li>
@@ -407,7 +395,7 @@
         </li>
       </ul>
 
-      <h3>Things to try</h3>
+      <h3>Experiments to try:</h3>
       <ol>
         <li>
           <strong>Two motions in one path.</strong> Start with the default
@@ -723,11 +711,11 @@
         it to a motion that is damped, a method called sideband cooling [1].
       </p>
 
-      <h3 id="method">How the applet computes</h3>
+      <h3 id="method">How values are computed</h3>
       <ul>
         <li>
-          <strong>Integration.</strong> The equations of motion are advanced
-          with the classical fourth-order Runge–Kutta method at a fixed step
+          <strong>Numerical Integration.</strong> The equations of motion are advanced
+          with the classical fourth-order Runge-Kutta method at a fixed step
           of 0.01 time units, about 630 steps per cyclotron orbit at the
           default field.
         </li>
@@ -762,13 +750,14 @@
         </li>
       </ul>
 
-      <h3 id="prior">Earlier applets</h3>
+      <h3 id="prior">Motivation & Inspiration</h3>
+      <p>This simulation was inspired by a discussion problem presented by Marco on Nov 30, 2026.</p>
+
       <p>
-        The closest existing demonstration draws the three-dimensional path of
-        one antiproton in a Penning trap and needs the Wolfram Player to run
-        [3]. This applet runs in a browser and concentrates on the mechanics
-        of the radial plane: the rotating frame, the split into two modes,
-        the two angular momenta, and the effect of drag.
+        The closest existing demonstration of a Penning Trap simulates the 3D path of
+        one antiproton in a Penning trap (requires Wolfram Player) [3]. 
+        
+        I wanted to create a version that could run in a browser, using WSM and WebGL for maximum portability. Compressing the problem to 2D makes it easier to visualize and interact with the key dynamics of the trap.
       </p>
 
       <!-- ============================================================ -->
