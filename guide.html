@@ -1,0 +1,801 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="dark" />
+    <title>2D Penning Trap Simulation: manual and physics</title>
+
+    <!-- KaTeX typesets the equations written as \( ... \) and \[ ... \]. -->
+    <link
+      rel="stylesheet"
+      href="https://cdn.jsdelivr.net/npm/katex@0.19.1/dist/katex.min.css"
+      integrity="sha384-WwGtaC6ywCHxA5cstpj/3+xIZvTez8dq2IcBQaXRkenHZ7FVVq1ZROtURwfbtTlG"
+      crossorigin="anonymous"
+    />
+    <script
+      defer
+      src="https://cdn.jsdelivr.net/npm/katex@0.19.1/dist/katex.min.js"
+      integrity="sha384-a1WQdjRj162i159OYq041X6I4K8NenkrI09LlPmiHg0YOb7CR+wJOraXwK9abpnE"
+      crossorigin="anonymous"
+    ></script>
+    <script
+      defer
+      src="https://cdn.jsdelivr.net/npm/katex@0.19.1/dist/contrib/auto-render.min.js"
+      integrity="sha384-bjyGPfbij8/NDKJhSGZNP/khQVgtHUE5exjm4Ydllo42FwIgYsdLO2lXGmRBf5Mz"
+      crossorigin="anonymous"
+      onload="typesetMath();"
+    ></script>
+    <script>
+      function typesetMath() {
+        renderMathInElement(document.body);
+
+        // A browser may break a line between an inline equation and the
+        // comma, full stop or bracket next to it. Wrap each equation with
+        // that punctuation so they stay on one line.
+        for (const math of document.querySelectorAll(".katex")) {
+          if (math.closest(".katex-display")) continue;
+          const before = math.previousSibling;
+          const after = math.nextSibling;
+          const opening =
+            before && before.nodeType === Node.TEXT_NODE
+              ? before.data.match(/[(\[]$/)
+              : null;
+          const closing =
+            after && after.nodeType === Node.TEXT_NODE
+              ? after.data.match(/^[,.;:)\]]+/)
+              : null;
+          if (!opening && !closing) continue;
+
+          const glue = document.createElement("span");
+          glue.className = "math-glue";
+          math.replaceWith(glue);
+          if (opening) {
+            before.data = before.data.slice(0, -1);
+            glue.append(opening[0]);
+          }
+          glue.append(math);
+          if (closing) {
+            after.data = after.data.slice(closing[0].length);
+            glue.append(closing[0]);
+          }
+        }
+      }
+    </script>
+
+    <style>
+      :root {
+        /* The applet's own colours, so the text can point at what is on screen. */
+        --background: #1b1b1b;
+        --surface: #262626;
+        --rule: #3c3c3c;
+        --text: #d2d2d2;
+        --strong: #f4f4f4;
+        --weak: #9c9c9c;
+        --link: #5aaaff;
+        --trail: #50a0ff;
+        --cyclotron: #6ed278;
+        --magnetron: #eb6ec8;
+        --canonical: #f0c850;
+        --mechanical: #78c8e6;
+        --energy: #f0825a;
+        --threshold: #ffb040;
+        --particle: #ffffff;
+      }
+
+      html {
+        background: var(--background);
+        color: var(--text);
+        font: 17px/1.6 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+        scroll-padding-top: 3.5rem;
+      }
+      body {
+        margin: 0;
+      }
+
+      nav {
+        position: sticky;
+        top: 0;
+        display: flex;
+        flex-wrap: wrap;
+        gap: 0.25rem 1.5rem;
+        padding: 0.6rem max(1.25rem, calc((100% - 46rem) / 2));
+        background: var(--surface);
+        border-bottom: 1px solid var(--rule);
+        font-size: 0.9rem;
+      }
+      main {
+        max-width: 46rem;
+        margin: 0 auto;
+        padding: 1.5rem 1.25rem 5rem;
+      }
+
+      a {
+        color: var(--link);
+        text-decoration: none;
+      }
+      a:hover {
+        text-decoration: underline;
+      }
+
+      h1,
+      h2,
+      h3 {
+        color: var(--strong);
+        line-height: 1.25;
+        font-weight: 600;
+      }
+      h1 {
+        font-size: 2rem;
+        margin: 1rem 0 0.25rem;
+      }
+      h2 {
+        font-size: 1.5rem;
+        margin: 3.5rem 0 0.75rem;
+        padding-bottom: 0.3rem;
+        border-bottom: 1px solid var(--rule);
+      }
+      h3 {
+        font-size: 1.1rem;
+        margin: 2rem 0 0.5rem;
+      }
+      .subtitle {
+        color: var(--weak);
+        margin: 0;
+      }
+
+      li {
+        margin: 0.35rem 0;
+      }
+      strong {
+        color: var(--strong);
+        font-weight: 600;
+      }
+
+      .table-scroll {
+        overflow-x: auto;
+        margin: 1rem 0;
+      }
+      table {
+        border-collapse: collapse;
+        width: 100%;
+        font-size: 0.92rem;
+      }
+      th,
+      td {
+        text-align: left;
+        vertical-align: top;
+        padding: 0.45rem 0.7rem;
+        border: 1px solid var(--rule);
+      }
+      th {
+        background: var(--surface);
+        color: var(--strong);
+        font-weight: 600;
+      }
+      td.nowrap {
+        white-space: nowrap;
+      }
+
+      /* A dot of one of the applet's colours, placed before its name. */
+      .swatch {
+        display: inline-block;
+        width: 0.7em;
+        height: 0.7em;
+        margin-right: 0.3em;
+        border-radius: 50%;
+        background: var(--swatch);
+        /* Printers drop background colours unless told to keep them. */
+        -webkit-print-color-adjust: exact;
+        print-color-adjust: exact;
+      }
+
+      /* Keeps an equation together with the punctuation that touches it. */
+      .math-glue {
+        white-space: nowrap;
+      }
+
+      .katex-display {
+        margin: 1rem 0;
+        overflow-x: auto;
+        overflow-y: hidden;
+        padding: 0.2rem 0;
+      }
+
+      .references li {
+        margin: 0.6rem 0;
+        /* Lets a long web address break instead of widening the page. */
+        overflow-wrap: anywhere;
+      }
+
+      @media print {
+        :root {
+          --background: #ffffff;
+          --surface: #f2f2f2;
+          --rule: #c8c8c8;
+          --text: #1a1a1a;
+          --strong: #000000;
+          --weak: #555555;
+          --link: #1a4fa0;
+          --particle: #000000;
+        }
+        html {
+          font-size: 11pt;
+        }
+        nav {
+          display: none;
+        }
+        h2 {
+          margin-top: 2rem;
+        }
+        h2,
+        h3 {
+          break-after: avoid;
+        }
+        table,
+        .katex-display {
+          break-inside: avoid;
+        }
+      }
+    </style>
+  </head>
+
+  <body>
+    <nav>
+      <a href="./">Open the simulation</a>
+      <a href="#manual">Instruction manual</a>
+      <a href="#physics">Physics</a>
+      <a href="#references">References</a>
+    </nav>
+
+    <main>
+      <h1>2D Penning Trap Simulation</h1>
+      <p class="subtitle">
+        Instruction manual and discussion of the physics. UC Berkeley Physics
+        105, Fall 2026, enrichment project by Leigh Zaman.
+      </p>
+
+      <!-- ============================================================ -->
+      <h2 id="manual">Instruction manual</h2>
+
+      <p>
+        The applet follows one positively charged particle moving in a plane.
+        A uniform magnetic field points out of the screen. A potential
+        \(V = \tfrac12 k r^2\) pushes the particle away from the centre when
+        \(k &lt; 0\), a hill, and pulls it in when \(k &gt; 0\), a bowl. With
+        \(k &lt; 0\) this is the motion in the radial plane of a Penning trap.
+      </p>
+
+      <h3>What is on screen</h3>
+      <ul>
+        <li>
+          <strong>Top bar.</strong> Pause or Play, Reset, and the elapsed time
+          in cyclotron periods.
+        </li>
+        <li>
+          <strong>Left panel.</strong> Sliders for the trap and for the
+          starting orbit.
+        </li>
+        <li>
+          <strong>Lab frame.</strong> The
+          <span class="swatch" style="--swatch: var(--particle)"></span>white
+          dot is the particle and the
+          <span class="swatch" style="--swatch: var(--trail)"></span>blue line
+          is its recent path, fading with age. The crosshair marks the trap
+          axis.
+        </li>
+        <li>
+          <strong>Rotating frame.</strong> The same motion seen from axes that
+          turn clockwise at half the cyclotron frequency. The
+          <span class="swatch" style="--swatch: var(--magnetron)"></span>pink
+          line runs from the trap axis to the centre of the fast circle. Its
+          length is the magnetron radius. The
+          <span class="swatch" style="--swatch: var(--cyclotron)"></span>green
+          line runs from there to the particle. Its length is the cyclotron
+          radius.
+        </li>
+        <li>
+          <strong>Plots.</strong> Angular momentum on the left and energy on
+          the right, both per unit mass, against time. They cover the same
+          stretch of time as the blue paths.
+        </li>
+      </ul>
+
+      <h3>Controls</h3>
+      <div class="table-scroll">
+      <table>
+        <thead>
+          <tr>
+            <th>Control</th>
+            <th>Range</th>
+            <th>What it does</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td>Pause / Play</td>
+            <td></td>
+            <td>Stops and restarts the clock. Nothing is cleared.</td>
+          </tr>
+          <tr>
+            <td>Reset</td>
+            <td></td>
+            <td>
+              Puts the particle back on its starting orbit with the current
+              slider settings, and clears the paths and plots.
+            </td>
+          </tr>
+          <tr>
+            <td>Magnetic field \(B\)</td>
+            <td class="nowrap">\(\omega_c\): 0 to 2</td>
+            <td>
+              Sets \(\omega_c = qB/m\). Applies at once to the moving
+              particle. On a hill, an
+              <span class="swatch" style="--swatch: var(--threshold)"></span
+              >orange tick on the slider marks the weakest field that still
+              confines the particle.
+            </td>
+          </tr>
+          <tr>
+            <td>Trap strength \(k\)</td>
+            <td class="nowrap">\(\omega_0^2\): −0.5 to 0.5</td>
+            <td>
+              Sets \(\omega_0^2 = k/m\). Negative is a hill and positive is a
+              bowl. Applies at once.
+            </td>
+          </tr>
+          <tr>
+            <td>Drag \(\gamma\)</td>
+            <td class="nowrap">0 to 0.2</td>
+            <td>
+              Adds a friction force \(-\gamma m \mathbf{v}\). Zero means no
+              friction. Applies at once.
+            </td>
+          </tr>
+          <tr>
+            <td>Cyclotron radius</td>
+            <td class="nowrap">0 to 0.6</td>
+            <td rowspan="2">
+              The starting radii of the fast and slow circular motions.
+              Changing either one restarts the simulation.
+            </td>
+          </tr>
+          <tr>
+            <td>Magnetron radius</td>
+            <td class="nowrap">0 to 1.2</td>
+          </tr>
+        </tbody>
+      </table>
+      </div>
+
+      <h3>Units</h3>
+      <ul>
+        <li>
+          <strong>Time.</strong> One unit is \(1/\omega_c\) at the default
+          field, \(\omega_c = 1\). There a cyclotron orbit takes
+          \(2\pi \approx 6.3\) units, and the simulation runs 6 units per
+          second. The plots use these units. The top bar counts cyclotron
+          periods at the current field.
+        </li>
+        <li>
+          <strong>Length.</strong> Arbitrary. Each view spans −2 to 2 along
+          its shorter side.
+        </li>
+        <li>
+          <strong>Energy and angular momentum.</strong> Divided by the mass,
+          so \(E/m\) and \(p_\phi/m\).
+        </li>
+      </ul>
+
+      <h3>When the simulation stops</h3>
+      <ul>
+        <li>
+          If the particle gets farther than 3 length units from the axis, the
+          clock stops and the top bar says the particle left the trap. Press
+          Reset.
+        </li>
+        <li>
+          If the field is below the orange tick when you press Reset, there
+          are no circular orbits to start on. The particle starts at rest, at
+          a distance equal to the two radius sliders added together.
+        </li>
+        <li>
+          Moving the \(B\) slider changes the field instantly. A real field
+          that changes in time also induces an electric field, which the
+          applet leaves out. Use the slider to compare traps, not to model a
+          field ramp.
+        </li>
+      </ul>
+
+      <h3>Things to try</h3>
+      <ol>
+        <li>
+          <strong>Two motions in one path.</strong> Start with the default
+          settings. Set the cyclotron radius to 0 and the loops vanish,
+          leaving a slow circle. Set the magnetron radius to 0 instead and
+          the particle runs around a small fast circle centred on the axis.
+          See <a href="#modes">Two circular modes</a>.
+        </li>
+        <li>
+          <strong>Loops become an ellipse.</strong> Return to the defaults and
+          compare the two views. In the rotating frame the pink line turns
+          counterclockwise and the green line turns clockwise at the same
+          rate. See <a href="#rotating">The rotating frame</a>.
+        </li>
+        <li>
+          <strong>Lose the trap.</strong> Drag \(B\) down past the orange
+          tick. The particle runs away. See <a href="#stability">Stability</a>.
+        </li>
+        <li>
+          <strong>Hill and bowl.</strong> Set \(k\) to +0.10 and press Reset.
+          The slow circle now turns counterclockwise, and no value of \(B\)
+          loses the particle. Set \(B\) to 0 and press Reset: the two views
+          agree and show the ellipse of an ordinary oscillator.
+        </li>
+        <li>
+          <strong>Which angular momentum is conserved?</strong> With the
+          defaults, the
+          <span class="swatch" style="--swatch: var(--canonical)"></span
+          >yellow curve is flat and the
+          <span class="swatch" style="--swatch: var(--mechanical)"></span
+          >light blue curve oscillates. Set the cyclotron radius to 0 and
+          the light blue curve goes flat too. See
+          <a href="#conserved">Conserved quantities</a>.
+        </li>
+        <li>
+          <strong>Friction that pushes outward.</strong> With the defaults,
+          set the drag to 0.05. The green line shrinks, the pink line grows,
+          the
+          <span class="swatch" style="--swatch: var(--energy)"></span>orange
+          energy curve falls, and the particle spirals out of the trap. Then
+          set \(k\) to +0.10 and press Reset: both lines shrink and the
+          particle settles on the axis. See
+          <a href="#drag">Negative energy and drag</a>.
+        </li>
+      </ol>
+
+      <!-- ============================================================ -->
+      <h2 id="physics">Discussion of the physics</h2>
+
+      <h3 id="model">From a Penning trap to this model</h3>
+      <p>
+        A Penning trap holds a charged particle with a uniform magnetic field
+        along \(z\) and a static quadrupole potential
+        \(\Phi \propto z^2 - r^2/2\) [1]. Laplace's equation allows no
+        potential minimum in empty space, so a potential that confines the
+        particle along the axis must push it outward in the plane. The motion
+        along \(z\) is a simple harmonic oscillation at a frequency
+        \(\omega_z\), and it does not couple to the rest. The applet shows the
+        other two dimensions. There the particle sees the potential energy
+        \(-\tfrac14 m\omega_z^2 r^2\), a hill with
+        \(k = -\tfrac12 m\omega_z^2\). The applet lets \(k\) take either sign,
+        because the comparison with a bowl is instructive.
+      </p>
+      <p>
+        For a particle of mass \(m\) and charge \(q &gt; 0\) in the field
+        \(\mathbf{B} = B\hat{\mathbf{z}}\), Newton's second law is
+      </p>
+      \[
+        m\ddot{\mathbf{r}} = q\,\dot{\mathbf{r}} \times \mathbf{B} - k\,\mathbf{r}.
+      \]
+      <p>
+        Dividing by \(m\) leaves two parameters, the cyclotron frequency
+        \(\omega_c = qB/m\) and the trap strength \(\omega_0^2 = k/m\):
+      </p>
+      \[
+        \ddot{x} = \omega_c\,\dot{y} - \omega_0^2\,x, \qquad
+        \ddot{y} = -\omega_c\,\dot{x} - \omega_0^2\,y.
+      \]
+      <p>These are the equations the applet integrates.</p>
+
+      <h3 id="modes">Two circular modes</h3>
+      <p>
+        With the complex coordinate \(u = x + iy\) the two equations become
+        one, \(\ddot{u} + i\omega_c\dot{u} + \omega_0^2 u = 0\). Trying
+        \(u \propto e^{i\lambda t}\) gives
+      </p>
+      \[
+        \lambda^2 + \omega_c\lambda - \omega_0^2 = 0
+        \quad\Longrightarrow\quad
+        \lambda = -\frac{\omega_c}{2} \pm \omega',
+        \qquad
+        \omega' = \sqrt{\omega_0^2 + \frac{\omega_c^2}{4}}.
+      \]
+      <p>
+        Each solution \(e^{i\lambda t}\) is a circle about the trap axis,
+        counterclockwise if \(\lambda &gt; 0\) and clockwise if
+        \(\lambda &lt; 0\).
+      </p>
+      <div class="table-scroll">
+      <table>
+        <thead>
+          <tr>
+            <th>Mode</th>
+            <th>Frequency</th>
+            <th>Direction</th>
+            <th>For \(\omega_c \gg |\omega_0|\)</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td>Cyclotron (fast)</td>
+            <td class="nowrap">\(\lambda_c = -(\omega' + \omega_c/2)\)</td>
+            <td>Clockwise</td>
+            <td class="nowrap">\(\approx -\omega_c\)</td>
+          </tr>
+          <tr>
+            <td>Magnetron (slow)</td>
+            <td class="nowrap">\(\lambda_m = \omega' - \omega_c/2\)</td>
+            <td>Clockwise on a hill, counterclockwise in a bowl</td>
+            <td class="nowrap">\(\approx \omega_0^2/\omega_c\)</td>
+          </tr>
+        </tbody>
+      </table>
+      </div>
+      <p>
+        The cyclotron mode is the ordinary circling of a charge in a magnetic
+        field, slightly changed by the trap. The magnetron mode is a drift:
+        the trap force \(-k\mathbf{r}\) acts like an electric force, and a
+        charge in crossed electric and magnetic fields drifts at right angles
+        to both, here around the axis at the rate \(k/(qB)\).
+      </p>
+      <p>The general motion is a sum of the two,</p>
+      \[
+        u(t) = a\,e^{i\lambda_c t} + b\,e^{i\lambda_m t},
+      \]
+      <p>
+        a fast circle of radius \(|a|\) whose centre rides around a slow
+        circle of radius \(|b|\). The two radius sliders set \(|a|\) and
+        \(|b|\). With the default trap, \(\omega_c = 1\) and
+        \(\omega_0^2 = -0.1\), the numbers are \(\omega' = 0.387\),
+        \(\lambda_c = -0.887\) and \(\lambda_m = -0.113\), so the particle
+        makes about seven loops for each trip around the axis.
+      </p>
+
+      <h3 id="rotating">The rotating frame</h3>
+      <p>
+        In polar coordinates the Lagrangian, with the vector potential
+        \(\mathbf{A} = \tfrac12 \mathbf{B} \times \mathbf{r}\), is
+      </p>
+      \[
+        L = \frac{m}{2}\left(\dot{r}^2 + r^2\dot{\phi}^2\right)
+          + \frac{qB}{2}\,r^2\dot{\phi} - \frac{k}{2}\,r^2 .
+      \]
+      <p>
+        Measure the angle from axes that turn at the rate \(\Omega\), so
+        \(\phi = \theta + \Omega t\). The choice \(\Omega = -\omega_c/2\), the
+        Larmor frequency, removes every term linear in \(\dot{\theta}\):
+      </p>
+      \[
+        L = \frac{m}{2}\left(\dot{r}^2 + r^2\dot{\theta}^2\right)
+          - \frac{m}{2}\,\omega'^2 r^2 .
+      \]
+      <p>
+        This is a two-dimensional oscillator of frequency \(\omega'\) with no
+        magnetic field. In terms of forces, the Coriolis force in this frame
+        cancels the magnetic force on the particle's velocity exactly. What
+        is left of the centrifugal and magnetic forces is an inward spring
+        \(-\tfrac14 m\omega_c^2\,\mathbf{r}\), which adds to the trap force.
+      </p>
+      <p>
+        An oscillator's path is an ellipse centred on the origin, which is
+        what the right-hand view shows. There the two modes turn at
+        \(+\omega'\) and \(-\omega'\), so the ellipse has semi-axes
+        \(|a| + |b|\) and \(\big||a| - |b|\big|\). Adding the frame's own
+        rotation back gives \(-\omega_c/2 \pm \omega'\) in the lab. The two
+        lab frequencies differ in size only because the frame's rotation adds
+        to one and subtracts from the other.
+      </p>
+
+      <h3 id="stability">Stability</h3>
+      <p>
+        The oscillator confines the particle only if \(\omega'^2 &gt; 0\).
+        In a bowl that is always true. On a hill it needs
+      </p>
+      \[
+        \omega_c^2 &gt; -4\,\omega_0^2
+        \quad\Longleftrightarrow\quad
+        B &gt; \frac{2\sqrt{m|k|}}{q}.
+      \]
+      <p>
+        The orange tick on the \(B\) slider marks this field. Below it
+        \(\omega'\) is imaginary, the solutions grow exponentially, and the
+        particle runs off the hill.
+      </p>
+      <p>
+        Above it the particle stays near the top of a potential hill. No
+        energy minimum holds it there. The magnetic force keeps turning its
+        velocity sideways before it can run downhill, in the way that spin
+        keeps a top upright. This is called gyroscopic stabilization, and it
+        matters for what drag does.
+      </p>
+
+      <h3 id="conserved">Conserved quantities</h3>
+      <p>
+        The Lagrangian does not contain \(\phi\), so its conjugate momentum
+        is conserved:
+      </p>
+      \[
+        p_\phi = \frac{\partial L}{\partial\dot{\phi}}
+               = m r^2\dot{\phi} + \frac{qB}{2}\,r^2 .
+      \]
+      <p>
+        The first term is the mechanical angular momentum. On its own it is
+        not conserved, because the magnetic force exerts a torque about the
+        axis whenever the particle moves radially:
+      </p>
+      \[
+        \frac{d}{dt}\left(m r^2\dot{\phi}\right) = -qB\,r\dot{r}
+          = -\frac{d}{dt}\left(\frac{qB}{2}\,r^2\right).
+      \]
+      <p>
+        The second term of \(p_\phi\) keeps account of exactly that. The
+        left-hand plot shows both: \(p_\phi/m\) stays flat while
+        \(r^2\dot{\phi}\) oscillates each time the particle moves in and out.
+        On a pure circle \(r\) is constant and both are flat.
+      </p>
+      <p>
+        The energy \(E = \tfrac12 m v^2 + \tfrac12 k r^2\) is also conserved,
+        since the magnetic force does no work. For a circle of radius \(r\)
+        turning at the rate \(\lambda\), both quantities have simple values:
+      </p>
+      <div class="table-scroll">
+      <table>
+        <thead>
+          <tr>
+            <th>Mode</th>
+            <th>\(p_\phi\)</th>
+            <th>\(E = \lambda\,p_\phi\)</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td>Cyclotron</td>
+            <td class="nowrap">\(-m\omega' r^2\)</td>
+            <td class="nowrap">\(|\lambda_c|\,m\omega' r^2\), always positive</td>
+          </tr>
+          <tr>
+            <td>Magnetron</td>
+            <td class="nowrap">\(+m\omega' r^2\)</td>
+            <td class="nowrap">
+              \(\lambda_m\,m\omega' r^2\), negative on a hill
+            </td>
+          </tr>
+        </tbody>
+      </table>
+      </div>
+      <p>
+        For a mixed motion the two contributions add. The default orbit, with
+        \(|a| = 0.3\) and \(|b| = 1\), has \(p_\phi/m = 0.352\) and
+        \(E/m = -0.013\), which are the levels of the flat lines in the
+        plots.
+      </p>
+
+      <h3 id="drag">Negative energy and drag</h3>
+      <p>
+        On a hill the magnetron mode has negative energy, and the energy
+        becomes more negative as the orbit grows. The mode moves slowly, so
+        its kinetic energy is small, while its potential energy
+        \(-\tfrac12 |k| r^2\) is large and negative. A bigger magnetron orbit
+        sits lower on the hill.
+      </p>
+      <p>
+        A drag force \(-\gamma m\mathbf{v}\) always removes energy, at the
+        rate
+      </p>
+      \[
+        \frac{dE}{dt} = -\gamma\,m v^2 &lt; 0 .
+      \]
+      <p>
+        For the cyclotron mode \(E \propto +r^2\), so losing energy shrinks
+        the circle. For the magnetron mode on a hill \(E \propto -r^2\), so
+        losing energy makes the circle grow. Putting the energies from the
+        table and the speed \(v = r|\lambda|\) into the rate above gives
+      </p>
+      \[
+        \frac{\dot{r}}{r} = -\frac{\gamma\,|\lambda_c|}{2\omega'}
+        \quad\text{(cyclotron)},
+        \qquad
+        \frac{\dot{r}}{r} = -\frac{\gamma\,\lambda_m}{2\omega'}
+        \quad\text{(magnetron)}.
+      \]
+      <p>
+        On a hill \(\lambda_m &lt; 0\), so the second rate is positive.
+        With the default trap and \(\gamma = 0.05\), the cyclotron radius
+        falls by a factor of \(e\) in about 17 time units, under three
+        cyclotron periods. The magnetron radius grows by a factor of \(e\) in
+        about 137 time units, which is 22 cyclotron periods. The growth is
+        slow because it is proportional to the small frequency
+        \(|\lambda_m|\).
+      </p>
+      <p>
+        Friction usually helps a system settle. Here it does the opposite,
+        because the stability never came from an energy minimum. The
+        particle can keep losing energy without limit, and it does so by
+        spiralling outward down the hill. In a bowl the magnetron energy is
+        positive and drag shrinks both circles, as the last experiment in the
+        manual shows.
+      </p>
+      <p>
+        The magnetron motion of a real Penning trap is unstable in the same
+        way, but its losses are so small that the orbit grows extremely
+        slowly. When the orbit needs to be made smaller, experiments couple
+        it to a motion that is damped, a method called sideband cooling [1].
+      </p>
+
+      <h3 id="method">How the applet computes</h3>
+      <ul>
+        <li>
+          <strong>Integration.</strong> The equations of motion are advanced
+          with the classical fourth-order Runge–Kutta method at a fixed step
+          of 0.01 time units, about 630 steps per cyclotron orbit at the
+          default field.
+        </li>
+        <li>
+          <strong>Checks.</strong> Automated tests compare the integrator
+          with the exact two-mode solution and confirm that \(E\) and
+          \(p_\phi\) stay constant without drag, for both signs of \(k\).
+        </li>
+        <li>
+          <strong>The two radii.</strong> The pink and green lines are not
+          stored. Each frame they are worked out from the particle's position
+          and velocity, as \(a = (i\dot{u} + \lambda_m u)/(2\omega')\) and
+          \(b = u - a\). With drag on, they still use the frequencies without
+          drag, which is accurate when \(\gamma\) is small.
+        </li>
+      </ul>
+
+      <h3 id="limits">What the model leaves out</h3>
+      <ul>
+        <li>The motion along the trap axis.</li>
+        <li>
+          Other particles. A real trap often holds many, and they repel each
+          other.
+        </li>
+        <li>
+          The electric field induced by a changing magnetic field, as noted
+          in the manual.
+        </li>
+        <li>
+          Imperfections in the fields, relativity and radiation, all of which
+          matter in precision experiments [1].
+        </li>
+      </ul>
+
+      <h3 id="prior">Earlier applets</h3>
+      <p>
+        The closest existing demonstration draws the three-dimensional path of
+        one antiproton in a Penning trap and needs the Wolfram Player to run
+        [3]. This applet runs in a browser and concentrates on the mechanics
+        of the radial plane: the rotating frame, the split into two modes,
+        the two angular momenta, and the effect of drag.
+      </p>
+
+      <!-- ============================================================ -->
+      <h2 id="references">References</h2>
+      <ol class="references">
+        <li>
+          L. S. Brown and G. Gabrielse, “Geonium theory: Physics of a single
+          electron or ion in a Penning trap,”
+          <em>Reviews of Modern Physics</em> <strong>58</strong>, 233–311
+          (1986).
+          <a href="https://doi.org/10.1103/RevModPhys.58.233"
+            >doi:10.1103/RevModPhys.58.233</a
+          >
+        </li>
+        <li>
+          J. R. Taylor, <em>Classical Mechanics</em> (University Science
+          Books, 2005), chapters 7, 9 and 13, for Lagrangians with magnetic
+          forces, rotating frames and Hamiltonian mechanics.
+        </li>
+        <li>
+          J. S. Huh, “Particle Motion in a Penning Trap,” Wolfram
+          Demonstrations Project (2016).
+          <a href="https://demonstrations.wolfram.com/ParticleMotionInAPenningTrap/"
+            >demonstrations.wolfram.com/ParticleMotionInAPenningTrap</a
+          >
+        </li>
+      </ol>
+    </main>
+  </body>
+</html>
