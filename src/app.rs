@@ -28,11 +28,13 @@ const TRAIL_CHUNK: usize = 64;
 /// Distance from the trap axis to the nearest edge of the view, in simulation
 /// length units.
 const VIEW_HALF_EXTENT: f32 = 2.0;
-/// The simulation stops once the particle is this far from the trap axis.
-const ESCAPE_RADIUS: f64 = 50.0;
+/// The simulation stops once the particle is this far from the trap axis,
+/// which is just beyond the corners of a square view.
+const ESCAPE_RADIUS: f64 = 3.0;
 
 const OMEGA_C_RANGE: RangeInclusive<f64> = 0.0..=2.0;
 const OMEGA0_SQ_RANGE: RangeInclusive<f64> = -0.5..=0.5;
+const GAMMA_RANGE: RangeInclusive<f64> = 0.0..=0.2;
 const CYCLOTRON_RADIUS_RANGE: RangeInclusive<f64> = 0.0..=0.6;
 const MAGNETRON_RADIUS_RANGE: RangeInclusive<f64> = 0.0..=1.2;
 
@@ -166,6 +168,13 @@ fn mark_slider(ui: &egui::Ui, slider: &egui::Response, fraction: f32, color: egu
 }
 
 impl App {
+    /// Creates the app and fixes its theme to dark, whatever the system or
+    /// browser prefers.
+    pub fn new(creation_context: &eframe::CreationContext<'_>) -> Self {
+        creation_context.egui_ctx.set_theme(egui::Theme::Dark);
+        Self::default()
+    }
+
     /// Returns the particle to its initial state and clears the history.
     fn reset(&mut self) {
         self.state = initial_state(&self.params, self.cyclotron_radius, self.magnetron_radius);
@@ -255,7 +264,7 @@ impl App {
                 ui.separator();
                 ui.colored_label(
                     ui.visuals().error_fg_color,
-                    "The particle escaped the trap. Press Reset.",
+                    "The particle left the trap. Press Reset.",
                 );
             }
         });
@@ -298,6 +307,20 @@ impl App {
             ui.label("The motion is bound.");
         } else {
             ui.colored_label(ui.visuals().error_fg_color, "The motion is not bound.");
+        }
+
+        ui.add_space(4.0);
+        ui.label("Drag \u{03b3} \n F = -\u{03b3}mv");
+        ui.add(egui::Slider::new(&mut self.params.gamma, GAMMA_RANGE).fixed_decimals(3));
+        if self.params.gamma > 0.0 {
+            ui.add_space(4.0);
+            if self.params.omega0_sq < 0.0 {
+                ui.label(
+                    "On a hill, drag shrinks the cyclotron radius and grows the magnetron radius.",
+                );
+            } else {
+                ui.label("In a bowl, drag shrinks both radii.");
+            }
         }
 
         ui.separator();
@@ -648,6 +671,42 @@ mod tests {
         let last = app.history.back().unwrap();
         assert_eq!(*series.last().unwrap(), [last.time, last.energy]);
         assert!(series.windows(2).all(|pair| pair[0][0] < pair[1][0]));
+    }
+
+    #[test]
+    fn drag_on_a_hill_drains_energy_and_trades_cyclotron_for_magnetron_radius() {
+        let mut app = App::default();
+        assert!(app.params.omega0_sq < 0.0);
+        app.params.gamma = 0.05;
+        app.advance(30.0);
+
+        let energy = app.series(|sample| sample.energy);
+        assert!(energy.windows(2).all(|pair| pair[1][1] < pair[0][1]));
+
+        let vectors = app.params.mode_vectors(&app.state).unwrap();
+        let length = |(x, y): (f64, f64)| x.hypot(y);
+        assert!(length(vectors.cyclotron) < 0.5 * app.cyclotron_radius);
+        assert!(length(vectors.magnetron) > 1.1 * app.magnetron_radius);
+    }
+
+    #[test]
+    fn drag_on_a_hill_eventually_pushes_the_particle_out() {
+        let mut app = App::default();
+        app.params.gamma = *GAMMA_RANGE.end();
+        assert!(app.params.is_bound());
+        app.advance(400.0);
+        assert!(app.escaped);
+    }
+
+    #[test]
+    fn drag_in_a_bowl_brings_the_particle_to_the_axis() {
+        let mut app = App::default();
+        app.params.omega0_sq = 0.1;
+        app.params.gamma = *GAMMA_RANGE.end();
+        app.reset();
+        app.advance(400.0);
+        assert!(!app.escaped);
+        assert!(app.state.radius() < 1e-2);
     }
 
     #[test]

@@ -11,7 +11,7 @@ fn main() -> eframe::Result {
             viewport: eframe::egui::ViewportBuilder::default().with_inner_size([1160.0, 820.0]),
             ..Default::default()
         },
-        Box::new(|_cc| Ok(Box::new(App::default()))),
+        Box::new(|cc| Ok(Box::new(App::new(cc)))),
     )
 }
 
@@ -32,7 +32,7 @@ fn main() {
             .start(
                 canvas,
                 eframe::WebOptions::default(),
-                Box::new(|_cc| Ok(Box::new(App::default()))),
+                Box::new(|cc| Ok(Box::new(App::new(cc)))),
             )
             .await
             .expect("failed to start eframe");

@@ -3,6 +3,7 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="dark" />
     <title>2D Penning Trap Simulation</title>
     <link data-trunk rel="rust" />
     <style>
@@ -11,6 +12,9 @@
         margin: 0;
         height: 100%;
         overflow: hidden;
+        /* Matches the app's dark panels, so the page is never white while
+           the app loads. */
+        background: #1b1b1b;
       }
       canvas {
         display: block;
