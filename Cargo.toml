@@ -4,6 +4,8 @@ version = "0.1.0"
 edition = "2024"
 description = "Interactive simulation of a charged particle in a Penning trap"
 authors = ["Leigh Zaman <leighzaman@berkeley.edu>"]
+license = "MIT"
+
 [dependencies]
 eframe = "0.38"
 egui_plot = "0.39"

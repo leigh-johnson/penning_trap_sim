@@ -65,7 +65,7 @@
 
     <style>
       :root {
-        /* The applet's own colours, so the text can point at what is on screen. */
+        /* The simulator's own colours, so the text can point at what is on screen. */
         --background: #1b1b1b;
         --surface: #262626;
         --rule: #3c3c3c;
@@ -177,7 +177,7 @@
         white-space: nowrap;
       }
 
-      /* A dot of one of the applet's colours, placed before its name. */
+      /* A dot of one of the simulator's colours, placed before its name. */
       .swatch {
         display: inline-block;
         width: 0.7em;
@@ -251,15 +251,15 @@
     <main>
       <h1>2D Penning Trap Simulation</h1>
       <p class="subtitle">
-        Instruction manual and discussion of the physics. UC Berkeley Physics
-        105, Fall 2026, enrichment project by Leigh Zaman.
+        Physics 105 Enrichment Project, Fall 2026
+        by Leigh Zaman \<leighzaman@berkeley.edu\>
       </p>
 
       <!-- ============================================================ -->
       <h2 id="manual">Instruction manual</h2>
 
       <p>
-        The applet follows one positively charged particle moving in a 2D plane.
+        The simulator follows one positively charged particle moving in a 2D plane.
         A uniform magnetic field points out of the screen. A scalar potential
         \(V = \tfrac12 k r^2\) is applied in the plane. When \(k &lt; 0\), the potential forms a hill, and when \(k &gt; 0\), it forms a bowl.
       </p>
@@ -404,7 +404,7 @@
         <li>
           Moving the \(B\) slider changes the field instantly. A real field
           that changes in time also induces an electric field, which the
-          applet leaves out. Use the slider to compare traps, not to model a
+          simulator leaves out. Use the slider to compare traps, not to model a
           field ramp.
         </li>
       </ul>
@@ -468,10 +468,10 @@
         potential minimum in empty space, so a potential that confines the
         particle along the axis must push it outward in the plane. The motion
         along \(z\) is a simple harmonic oscillation at a frequency
-        \(\omega_z\), and it does not couple to the rest. The applet shows the
+        \(\omega_z\), and it does not couple to the rest. The simulator shows the
         other two dimensions. There the particle sees the potential energy
         \(-\tfrac14 m\omega_z^2 r^2\), a hill with
-        \(k = -\tfrac12 m\omega_z^2\). The applet lets \(k\) take either sign,
+        \(k = -\tfrac12 m\omega_z^2\). The simulator lets \(k\) take either sign,
         because the comparison with a bowl is instructive.
       </p>
       <p>
@@ -489,7 +489,7 @@
         \ddot{x} = \omega_c\,\dot{y} - \omega_0^2\,x, \qquad
         \ddot{y} = -\omega_c\,\dot{x} - \omega_0^2\,y.
       \]
-      <p>These are the equations the applet integrates.</p>
+      <p>These are the equations the simulator integrates.</p>
 
       <h3 id="modes">Two circular modes</h3>
       <p>
@@ -770,7 +770,7 @@
         The closest existing demonstration of a Penning Trap simulates the 3D path of
         one antiproton in a Penning trap (requires Wolfram Player) [3]. 
         
-        I wanted to create a version that could run in a browser, using WASM and WebGL for maximum portability. Compressing the problem to 2D makes it easier to visualize and interact with the key dynamics of the trap.
+        I wanted to create a version that could run in a browser, using WASM and WebGL/WebGPU for maximum portability. Compressing the problem to 2D makes it easier to visualize and interact with the key dynamics of the trap.
       </p>
 
       <h3 id="acknowledgment">Acknowledgment</h3>
@@ -785,7 +785,7 @@
         ChatGPT Astra 6.3 reviewed and proposed fixes for a number of edge cases in the simulator.
       </p>
       <p>
-        The applet is written in Rust with the open-source
+        The simulator is written in Rust with the open-source
         <a href="https://github.com/emilk/egui">egui and eframe</a> libraries
         and the <a href="https://github.com/emilk/egui_plot">egui_plot</a>
         crate, and is compiled to WebAssembly with
