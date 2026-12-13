@@ -180,6 +180,25 @@ fn stability(params: &Params) -> Stability {
     }
 }
 
+/// Typeset a frequency with a lowered index and an optional stacked square.
+fn frequency_label(ui: &mut egui::Ui, title: &str, index: char, squared: bool, rhs: &str) {
+    let font = egui::TextStyle::Body.resolve(ui.style());
+    let color = ui.visuals().text_color();
+    let mut script = egui::TextFormat::simple(egui::FontId::proportional(font.size * 0.72), color);
+    script.line_height = Some(font.size * 0.65);
+    let body = egui::TextFormat::simple(font, color);
+    let mut label = egui::text::LayoutJob::default();
+    label.append(&format!("{title}\nω"), 0.0, body.clone());
+    label.append(&index.to_string(), 0.5, script.clone());
+    if squared {
+        let width = ui.fonts_mut(|fonts| fonts.glyph_width(&script.font_id, index));
+        script.valign = egui::Align::TOP;
+        label.append("2", -width, script);
+    }
+    label.append(&format!(" = {rhs}"), 0.0, body);
+    ui.label(label);
+}
+
 /// Draws a vertical mark on a horizontal slider at `fraction` of the way along
 /// its rail. `slider` is the response from adding the slider.
 fn mark_slider(ui: &egui::Ui, slider: &egui::Response, fraction: f32, color: egui::Color32) {
@@ -322,12 +341,12 @@ impl App {
         ui.label("Changes apply to the moving particle.");
         ui.add_space(4.0);
 
-        ui.label("Magnetic field B \n \u{03c9}_c = qB/m");
+        frequency_label(ui, "Magnetic field B", 'c', false, "qB/m");
         let field_slider =
             ui.add(egui::Slider::new(&mut self.params.omega_c, OMEGA_C_RANGE).fixed_decimals(2));
 
         ui.add_space(4.0);
-        ui.label("Trap strength k \n \u{03c9}_0^2 = k/m");
+        frequency_label(ui, "Trap strength k", '0', true, "k/m");
         ui.add(egui::Slider::new(&mut self.params.omega0_sq, OMEGA0_SQ_RANGE).fixed_decimals(2));
         ui.add_space(4.0);
         let critical = self.params.critical_omega_c();
