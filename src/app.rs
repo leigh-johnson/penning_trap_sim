@@ -201,6 +201,14 @@ impl App {
         Self::default()
     }
 
+    /// Restore the opening settings and orbit without changing playback.
+    fn restore_defaults(&mut self) {
+        *self = Self {
+            running: self.running,
+            ..Self::default()
+        };
+    }
+
     /// Returns the particle to its initial state and clears the history.
     fn reset(&mut self) {
         self.state = initial_state(&self.params, self.cyclotron_radius, self.magnetron_radius);
@@ -389,6 +397,12 @@ impl App {
         if !self.params.is_bound() {
             ui.label("No pair of circular modes. Reset starts the particle at rest.");
         }
+
+        ui.add_space(12.0);
+        let button = egui::Button::new("Restore defaults");
+        if ui.add_sized([ui.available_width(), 28.0], button).clicked() {
+            self.restore_defaults();
+        }
     }
 
     /// Plots angular momentum and energy against time, side by side.
@@ -559,7 +573,9 @@ impl eframe::App for App {
         egui::Panel::left("parameters")
             .resizable(false)
             .default_size(260.0)
-            .show(ui, |ui| self.parameter_panel(ui));
+            .show(ui, |ui| {
+                egui::ScrollArea::vertical().show(ui, |ui| self.parameter_panel(ui));
+            });
         egui::Panel::bottom("plots")
             .resizable(false)
             .exact_size(PLOT_PANEL_HEIGHT)
@@ -625,6 +641,38 @@ mod tests {
         assert_eq!(app.state, start);
         assert_eq!(app.time, 0.0);
         assert_eq!(app.history.len(), 1);
+    }
+
+    #[test]
+    fn restore_defaults_resets_settings_and_orbit_but_preserves_playback() {
+        let defaults = App::default();
+        for running in [false, true] {
+            let mut app = App {
+                params: Params {
+                    omega_c: 0.5,
+                    omega0_sq: -0.2,
+                    gamma: 0.05,
+                },
+                cyclotron_radius: 0.5,
+                magnetron_radius: 0.8,
+                running,
+                ..App::default()
+            };
+            app.reset();
+            app.advance(20.0);
+            assert!(app.escaped);
+
+            app.restore_defaults();
+            assert_eq!(app.running, running);
+            assert_eq!(app.params, defaults.params);
+            assert_eq!(app.cyclotron_radius, defaults.cyclotron_radius);
+            assert_eq!(app.magnetron_radius, defaults.magnetron_radius);
+            assert_eq!(app.state, defaults.state);
+            assert_eq!(app.history, defaults.history);
+            assert_eq!(app.time, 0.0);
+            assert_eq!(app.cyclotron_periods(), 0.0);
+            assert!(!app.escaped);
+        }
     }
 
     #[test]
