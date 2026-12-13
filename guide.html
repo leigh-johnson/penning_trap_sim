@@ -740,11 +740,10 @@
           \(p_\phi\) stay constant without drag, for both signs of \(k\).
         </li>
         <li>
-          <strong>The two radii.</strong> The pink and green lines are not
-          stored. Each frame they are worked out from the particle's position
+          <strong>Cyclotron and magnetron radii.</strong> The pink and green radii lines are calculated (per frame) from the particle's position
           and velocity, as \(a = (i\dot{u} + \lambda_m u)/(2\omega')\) and
-          \(b = u - a\). With drag on, they still use the frequencies without
-          drag, which is accurate when \(\gamma\) is small.
+          \(b = u - a\). With drag on, they still use the frequencies derived without
+          drag, which is only accurate when \(\gamma\) is small.
         </li>
       </ul>
 
@@ -756,8 +755,7 @@
           other.
         </li>
         <li>
-          The electric field induced by a changing magnetic field, as noted
-          in the manual.
+          The electric field induced by a changing magnetic field.
         </li>
         <li>
           Imperfections in the fields, relativity and radiation, all of which
@@ -772,7 +770,27 @@
         The closest existing demonstration of a Penning Trap simulates the 3D path of
         one antiproton in a Penning trap (requires Wolfram Player) [3]. 
         
-        I wanted to create a version that could run in a browser, using WSM and WebGL for maximum portability. Compressing the problem to 2D makes it easier to visualize and interact with the key dynamics of the trap.
+        I wanted to create a version that could run in a browser, using WASM and WebGL for maximum portability. Compressing the problem to 2D makes it easier to visualize and interact with the key dynamics of the trap.
+      </p>
+
+      <h3 id="acknowledgment">Acknowledgment</h3>
+      <p>
+        I built this simulator with the help of Claude Fable 5.2 (Anthropic) and ChatGPT Astra 6.3 (OpenAI). 
+        
+        I chose the problem and the design, directed the work one
+        step at a time, and reviewed, ran and edited each change before
+        committing it. Claude Fable 5.2 wrote most of the code/tests under that
+        direction, and drafted this guide, which I then revised. 
+
+        ChatGPT Astra 6.3 reviewed and proposed fixes for a number of edge cases in the simulator.
+      </p>
+      <p>
+        The applet is written in Rust with the open-source
+        <a href="https://github.com/emilk/egui">egui and eframe</a> libraries
+        and the <a href="https://github.com/emilk/egui_plot">egui_plot</a>
+        crate, and is compiled to WebAssembly with
+        <a href="https://trunkrs.dev">Trunk</a>. The equations on this page
+        are typeset with <a href="https://katex.org">KaTeX</a>.
       </p>
 
       <!-- ============================================================ -->
