@@ -24,5 +24,5 @@ Then open http://127.0.0.1:8080.
 ## Guide
 
 `guide.html` holds the instruction manual and the discussion of the physics.
-Trunk copies it next to the app, and the app page links to it from the top
-right corner. Its equations are typeset by KaTeX, loaded from a CDN.
+Trunk copies it next to the app, and the app page links to it from the left
+end of the top bar. Its equations are typeset by KaTeX, loaded from a CDN.

@@ -52,6 +52,10 @@ const ENERGY_COLOR: egui::Color32 = egui::Color32::from_rgb(240, 130, 90);
 const PLOT_PANEL_HEIGHT: f32 = 200.0;
 const PARTICLE_RADIUS: f32 = 5.0;
 
+/// Text size in the top bar, in points. The guide links that `index.html`
+/// lays over the left end of the bar use the same size.
+const TOP_BAR_FONT_SIZE: f32 = 16.0;
+
 /// The particle at one recorded moment.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Sample {
@@ -248,23 +252,27 @@ impl App {
         }
     }
 
+    /// The top bar: Pause and Reset at the right end, with the clock to their
+    /// left. The left end stays empty for the web page's guide links.
     fn controls(&mut self, ui: &mut egui::Ui) {
-        ui.horizontal(|ui| {
-            let label = if self.running { "Pause" } else { "Play" };
-            if ui.button(label).clicked() {
-                self.running = !self.running;
-            }
-            if ui.button("Reset").clicked() {
+        let text = |string: &str| egui::RichText::new(string).size(TOP_BAR_FONT_SIZE);
+        // Items are added right to left, so the first one sits at the edge.
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            if ui.button(text("Reset")).clicked() {
                 self.reset();
+            }
+            let label = if self.running { "Pause" } else { "Play" };
+            if ui.button(text(label)).clicked() {
+                self.running = !self.running;
             }
             ui.separator();
             let cyclotron_periods = self.time * self.params.omega_c / TAU;
-            ui.monospace(format!("t = {cyclotron_periods:.1} cyclotron periods"));
+            ui.label(text(&format!("t = {cyclotron_periods:.1} cyclotron periods")).monospace());
             if self.escaped {
                 ui.separator();
-                ui.colored_label(
-                    ui.visuals().error_fg_color,
-                    "The particle left the trap. Press Reset.",
+                ui.label(
+                    text("The particle left the trap. Press Reset.")
+                        .color(ui.visuals().error_fg_color),
                 );
             }
         });
@@ -272,7 +280,7 @@ impl App {
 
     /// Sliders for the trap parameters and the initial mode radii.
     fn parameter_panel(&mut self, ui: &mut egui::Ui) {
-        ui.heading("Trap");
+        ui.heading("2D Penning Trap Parameters");
         ui.label("Changes apply to the moving particle.");
         ui.add_space(4.0);
 
