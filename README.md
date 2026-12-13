@@ -4,7 +4,9 @@ Interactive simulation of a charged particle in a Penning trap, built with
 [egui](https://github.com/emilk/egui) and eframe. UC Berkeley Physics 105 FA2026 extra-credit enrichment
 project by Leigh Zaman.
 
-## Run
+URL: [https://leigh-johnson.github.io/penning_trap_sim/](https://leigh-johnson.github.io/penning_trap_sim/)
+
+## Development
 
 Native:
 
