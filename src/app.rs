@@ -158,6 +158,28 @@ fn time_plot(id: &str) -> Plot<'_> {
         .allow_boxed_zoom(false)
 }
 
+/// Stability at the current settings. The mode decomposition still uses
+/// the undamped criterion even when drag destabilizes the orbit.
+#[derive(Debug, PartialEq)]
+enum Stability {
+    Bound,
+    InsufficientField,
+    DragUnstable,
+    NoTrap,
+}
+
+fn stability(params: &Params) -> Stability {
+    if params.omega0_sq == 0.0 && params.omega_c == 0.0 {
+        Stability::NoTrap
+    } else if !params.is_bound() {
+        Stability::InsufficientField
+    } else if params.omega0_sq < 0.0 && params.gamma > 0.0 {
+        Stability::DragUnstable
+    } else {
+        Stability::Bound
+    }
+}
+
 /// Draws a vertical mark on a horizontal slider at `fraction` of the way along
 /// its rail. `slider` is the response from adding the slider.
 fn mark_slider(ui: &egui::Ui, slider: &egui::Response, fraction: f32, color: egui::Color32) {
@@ -287,6 +309,11 @@ impl App {
         ui.label("Magnetic field B \n \u{03c9}_c = qB/m");
         let field_slider =
             ui.add(egui::Slider::new(&mut self.params.omega_c, OMEGA_C_RANGE).fixed_decimals(2));
+
+        ui.add_space(4.0);
+        ui.label("Trap strength k \n \u{03c9}_0^2 = k/m");
+        ui.add(egui::Slider::new(&mut self.params.omega0_sq, OMEGA0_SQ_RANGE).fixed_decimals(2));
+        ui.add_space(4.0);
         let critical = self.params.critical_omega_c();
         if critical > 0.0 {
             let span = OMEGA_C_RANGE.end() - OMEGA_C_RANGE.start();
@@ -297,37 +324,40 @@ impl App {
                 fraction as f32,
                 ui.visuals().warn_fg_color,
             );
-        }
-
-        ui.add_space(4.0);
-        ui.label("Trap strength k \n \u{03c9}_0^2 = k/m");
-        ui.add(egui::Slider::new(&mut self.params.omega0_sq, OMEGA0_SQ_RANGE).fixed_decimals(2));
-
-        ui.add_space(4.0);
-        if self.params.omega0_sq < 0.0 {
             ui.label(format!(
-                "A hill (k < 0): bound only for \u{03c9}c above {critical:.2}, marked on the B slider."
+                "Hill (k < 0). Without drag, confinement requires ωc above the tick (≈ {critical:.3})."
             ));
+        } else if self.params.omega0_sq > 0.0 {
+            ui.label("Bowl (k > 0). The trap pulls inward at any B.");
         } else {
-            ui.label("A bowl (k \u{2265} 0): bound for any B.");
-        }
-        if self.params.is_bound() {
-            ui.label("The motion is bound.");
-        } else {
-            ui.colored_label(ui.visuals().error_fg_color, "The motion is not bound.");
+            ui.label("Flat potential (k = 0). No radial trap force.");
         }
 
         ui.add_space(4.0);
         ui.label("Drag \u{03b3} \n F = -\u{03b3}mv");
         ui.add(egui::Slider::new(&mut self.params.gamma, GAMMA_RANGE).fixed_decimals(3));
-        if self.params.gamma > 0.0 {
-            ui.add_space(4.0);
-            if self.params.omega0_sq < 0.0 {
-                ui.label(
-                    "On a hill, drag shrinks the cyclotron radius and grows the magnetron radius.",
+        ui.add_space(4.0);
+        let warning = ui.visuals().warn_fg_color;
+        match stability(&self.params) {
+            Stability::Bound => {
+                ui.label("The motion is bound.");
+                if self.params.gamma > 0.0 && self.params.omega0_sq > 0.0 {
+                    ui.label("In a bowl, drag shrinks both radii.");
+                }
+            }
+            Stability::InsufficientField => {
+                ui.colored_label(
+                    warning,
+                    "Unstable. The magnetic field is at or below the threshold.",
                 );
-            } else {
-                ui.label("In a bowl, drag shrinks both radii.");
+            }
+            Stability::DragUnstable => {
+                ui.colored_label(warning, "Unstable with drag. The cyclotron radius shrinks, but the magnetron radius grows.");
+            }
+            Stability::NoTrap => {
+                ui.label(
+                    "No confinement. With B = 0 and k = 0, a particle released at rest stays put.",
+                );
             }
         }
 
@@ -349,7 +379,7 @@ impl App {
             self.reset();
         }
         if !self.params.is_bound() {
-            ui.label("An unbound trap has no modes, so the particle starts at rest.");
+            ui.label("No pair of circular modes. Reset starts the particle at rest.");
         }
     }
 
@@ -586,6 +616,7 @@ mod tests {
     fn particle_in_an_unbound_trap_starts_at_rest_and_escapes() {
         let mut app = App::default();
         app.params.omega_c = 0.5 * app.params.critical_omega_c();
+        assert_eq!(stability(&app.params), Stability::InsufficientField);
         app.reset();
         assert_eq!(app.state.speed_sq(), 0.0);
         assert!((app.state.x - 1.3).abs() < 1e-12);
@@ -698,10 +729,38 @@ mod tests {
     }
 
     #[test]
+    fn hill_requires_a_field_strictly_above_threshold_without_drag() {
+        let mut params = App::default().params;
+        params.omega0_sq = -0.25;
+        assert_eq!(stability(&params), Stability::InsufficientField);
+        params.gamma = 0.05;
+        assert_eq!(stability(&params), Stability::InsufficientField);
+        params.omega_c = 1.01;
+        assert_eq!(stability(&params), Stability::DragUnstable);
+        params.gamma = 0.0;
+        assert_eq!(stability(&params), Stability::Bound);
+    }
+
+    #[test]
+    fn flat_potential_needs_a_magnetic_field_for_confinement() {
+        for gamma in [0.0, 0.05] {
+            let mut params = Params {
+                omega_c: 0.0,
+                omega0_sq: 0.0,
+                gamma,
+            };
+            assert_eq!(stability(&params), Stability::NoTrap);
+            params.omega_c = 1.0;
+            assert_eq!(stability(&params), Stability::Bound);
+        }
+    }
+
+    #[test]
     fn drag_on_a_hill_eventually_pushes_the_particle_out() {
         let mut app = App::default();
         app.params.gamma = *GAMMA_RANGE.end();
         assert!(app.params.is_bound());
+        assert_eq!(stability(&app.params), Stability::DragUnstable);
         app.advance(400.0);
         assert!(app.escaped);
     }
@@ -711,6 +770,7 @@ mod tests {
         let mut app = App::default();
         app.params.omega0_sq = 0.1;
         app.params.gamma = *GAMMA_RANGE.end();
+        assert_eq!(stability(&app.params), Stability::Bound);
         app.reset();
         app.advance(400.0);
         assert!(!app.escaped);
