@@ -2,7 +2,7 @@
 //! lab frame and the rotating frame, and plots of its conserved quantities.
 
 use std::collections::VecDeque;
-use std::f64::consts::TAU;
+use std::f64::consts::PI;
 use std::ops::RangeInclusive;
 
 use eframe::egui;
@@ -10,7 +10,7 @@ use egui_plot::{Line, Plot};
 
 use crate::physics::{ModeAmplitude, ModeVectors, Params, State, in_rotated_frame};
 
-/// Simulation timestep, in units of `1 / omega_c`.
+/// Fixed timestep in simulation time units, independent of the field slider.
 const DT: f64 = 0.01;
 /// Simulated time that passes per second of real time.
 const TIME_SCALE: f64 = 6.0;
@@ -274,6 +274,12 @@ impl App {
         }
     }
 
+    /// The rotating axes advance half a turn per free cyclotron period.
+    /// Their accumulated angle accounts for field changes since reset.
+    fn cyclotron_periods(&self) -> f64 {
+        self.frame_angle.abs() / PI
+    }
+
     /// The top bar: Pause and Reset at the right end, with the clock to their
     /// left. The left end stays empty for the web page's guide links.
     fn controls(&mut self, ui: &mut egui::Ui) {
@@ -288,8 +294,10 @@ impl App {
                 self.running = !self.running;
             }
             ui.separator();
-            let cyclotron_periods = self.time * self.params.omega_c / TAU;
-            ui.label(text(&format!("t = {cyclotron_periods:.1} cyclotron periods")).monospace());
+            ui.label(text("cyclotron periods"));
+            ui.label(text(&format!("{:.1}", self.cyclotron_periods())).monospace());
+            ui.separator();
+            ui.label(text(&format!("t = {:.2}", self.time)).monospace());
             if self.escaped {
                 ui.separator();
                 ui.label(
@@ -563,6 +571,7 @@ impl eframe::App for App {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::f64::consts::TAU;
 
     #[test]
     fn advance_takes_whole_timesteps_and_carries_the_remainder() {
@@ -572,6 +581,26 @@ mod tests {
         app.advance(0.6 * DT);
         assert_eq!(app.steps, 3);
         assert!((app.time - 3.0 * DT).abs() < 1e-12);
+    }
+
+    #[test]
+    fn cyclotron_periods_accumulate_at_each_field_strength() {
+        let mut app = App::default();
+        app.params.omega0_sq = 0.1;
+        app.reset();
+        app.advance(1.5 * DT);
+        assert!((app.cyclotron_periods() - DT / TAU).abs() < 1e-12);
+
+        app.params.omega_c = 0.0;
+        app.advance(2.0 * DT);
+        assert_eq!(app.time, 3.0 * DT);
+        assert!((app.cyclotron_periods() - DT / TAU).abs() < 1e-12);
+
+        app.params.omega_c = 2.0;
+        app.advance(2.0 * DT);
+        assert!((app.cyclotron_periods() - 5.0 * DT / TAU).abs() < 1e-12);
+        app.reset();
+        assert_eq!(app.cyclotron_periods(), 0.0);
     }
 
     #[test]

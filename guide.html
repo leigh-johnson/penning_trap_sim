@@ -360,11 +360,16 @@
       <h3>Units</h3>
       <ul>
         <li>
-          <strong>Time.</strong> One unit is \(1/\omega_c\) at the default
-          field, \(\omega_c = 1\). There a cyclotron orbit takes
-          \(2\pi \approx 6.3\) units, and the simulation runs 6 units per
-          second. The plots use these units. The top bar counts cyclotron
-          periods at the current field.
+          <strong>Time.</strong> The clock and plots show elapsed time since
+          Reset. One unit is \(1/\omega_c\) at the default field,
+          \(\omega_c = 1\). This unit stays fixed even when you turn the
+          field off. The simulation runs at 6 time units per second.
+        </li>
+        <li>
+          <strong>Cyclotron periods.</strong> The top bar also counts free
+          cyclotron periods since Reset. At a fixed field the count is
+          \(\omega_c t/(2\pi)\). Changing the field changes how fast the
+          count advances. At zero field the count holds while time continues.
         </li>
         <li>
           <strong>Length.</strong> Arbitrary. Each view spans -2 to 2 along
