@@ -180,15 +180,23 @@ fn stability(params: &Params) -> Stability {
     }
 }
 
+fn subscript_format(body: &egui::TextFormat) -> egui::TextFormat {
+    let size = body.font_id.size;
+    let mut script = egui::TextFormat::simple(egui::FontId::proportional(size * 0.7), body.color);
+    script.line_height = Some(size * 0.55);
+    script
+}
+
 /// Typeset a frequency with a lowered index and an optional stacked square.
 fn frequency_label(ui: &mut egui::Ui, title: &str, index: char, squared: bool, rhs: &str) {
-    let font = egui::TextStyle::Body.resolve(ui.style());
+    let mut font = egui::TextStyle::Body.resolve(ui.style());
     let color = ui.visuals().text_color();
-    let mut script = egui::TextFormat::simple(egui::FontId::proportional(font.size * 0.72), color);
-    script.line_height = Some(font.size * 0.65);
-    let body = egui::TextFormat::simple(font, color);
     let mut label = egui::text::LayoutJob::default();
-    label.append(&format!("{title}\nω"), 0.0, body.clone());
+    label.append(title, 0.0, egui::TextFormat::simple(font.clone(), color));
+    font.size += 2.0;
+    let body = egui::TextFormat::simple(font, color);
+    let mut script = subscript_format(&body);
+    label.append("\nω", 0.0, body.clone());
     label.append(&index.to_string(), 0.5, script.clone());
     if squared {
         let width = ui.fonts_mut(|fonts| fonts.glyph_width(&script.font_id, index));
@@ -353,15 +361,22 @@ impl App {
         if critical > 0.0 {
             let span = OMEGA_C_RANGE.end() - OMEGA_C_RANGE.start();
             let fraction = (critical - OMEGA_C_RANGE.start()) / span;
-            mark_slider(
-                ui,
-                &field_slider,
-                fraction as f32,
-                ui.visuals().warn_fg_color,
+            let tick_color = ui.visuals().warn_fg_color;
+            mark_slider(ui, &field_slider, fraction as f32, tick_color);
+
+            let font = egui::TextStyle::Body.resolve(ui.style());
+            let body = egui::TextFormat::simple(font.clone(), ui.visuals().text_color());
+            let mut label = egui::text::LayoutJob::default();
+            label.append(
+                "Hill (k < 0). At γ = 0, trapping requires ω",
+                0.0,
+                body.clone(),
             );
-            ui.label(format!(
-                "Hill (k < 0). Without drag, confinement requires ωc above the tick (≈ {critical:.3})."
-            ));
+            label.append("c", 0.5, subscript_format(&body));
+            label.append(" above the ", 0.0, body.clone());
+            label.append("orange", 0.0, egui::TextFormat::simple(font, tick_color));
+            label.append(&format!(" tick (≈ {critical:.3})."), 0.0, body);
+            ui.label(label);
         } else if self.params.omega0_sq > 0.0 {
             ui.label("Bowl (k > 0). The trap pulls inward at any B.");
         } else {
@@ -477,7 +492,7 @@ impl App {
             &painter,
             first.shrink(VIEW_MARGIN),
             "Lab frame",
-            "Fast cyclotron circles on a slow magnetron drift",
+            "A fixed camera watches the particle from above.",
             |point| point.lab,
             None,
         );
@@ -486,7 +501,11 @@ impl App {
             &painter,
             second.shrink(VIEW_MARGIN),
             "Rotating frame",
-            "Turning at -\u{03c9}c/2: no magnetic force, an oscillator at \u{03c9}'",
+            if self.params.omega_c == 0.0 {
+                "At zero field, this camera stops turning."
+            } else {
+                "The camera turns clockwise at half the cyclotron frequency."
+            },
             |point| point.rotating,
             self.mode_vectors_in_rotating_frame(),
         );
@@ -574,8 +593,8 @@ impl App {
             title_pos + egui::vec2(0.0, 22.0),
             egui::Align2::LEFT_TOP,
             subtitle,
-            egui::FontId::proportional(12.0),
-            ui.visuals().weak_text_color(),
+            egui::FontId::proportional(13.0),
+            ui.visuals().text_color(),
         );
     }
 }
